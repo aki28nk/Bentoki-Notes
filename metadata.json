@@ -1,0 +1,6 @@
+{
+  "name": "Bentoki Notes",
+  "description": "AI & social notes app with a dark bento dashboard, warm cream collaborative editor, voice transcription, sketching tools, and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

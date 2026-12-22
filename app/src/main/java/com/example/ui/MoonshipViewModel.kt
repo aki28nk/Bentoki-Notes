@@ -1,0 +1,575 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AiRepository
+import com.example.ai.VoiceAiAnalysis
+import com.example.data.AppPreferences
+import com.example.data.ChecklistItem
+import com.example.data.GuestWorkspaceSeed
+import com.example.data.MoonshipPreferences
+import com.example.data.MoonshipRepository
+import com.example.data.NoteBlock
+import com.example.data.NoteCategory
+import com.example.data.NoteDocument
+import com.example.data.UiState
+import com.example.data.UserProfile
+import com.example.data.UsernameEntry
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+data class DeletedToastItem(
+    val noteId: String,
+    val title: String
+)
+
+class MoonshipViewModel(
+    private val repository: MoonshipRepository?,
+    private val preferences: MoonshipPreferences,
+    private val aiRepository: AiRepository,
+    val currentUserId: String,
+    val isGuest: Boolean = false
+) : ViewModel() {
+
+    private val guestProfileFlow = MutableStateFlow<UserProfile?>(if (isGuest) GuestWorkspaceSeed.initialProfile() else null)
+    private val guestCategoriesFlow = MutableStateFlow(if (isGuest) GuestWorkspaceSeed.initialCategories() else emptyList())
+    private val guestNotesFlow = MutableStateFlow(if (isGuest) GuestWorkspaceSeed.initialNotes() else emptyList())
+
+    val appPreferences: StateFlow<AppPreferences> = preferences.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppPreferences(guestMode = isGuest))
+
+    val profileState: StateFlow<UserProfile?> = if (isGuest || repository == null) {
+        guestProfileFlow.asStateFlow()
+    } else {
+        repository.observeProfile(currentUserId)
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                Log.w("BentokiVM", "Profile stream error", fsErr ?: error)
+                emit(null)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }
+
+    val categoriesState: StateFlow<List<NoteCategory>> = if (isGuest || repository == null) {
+        guestCategoriesFlow.asStateFlow()
+    } else {
+        repository.observeCategories(currentUserId)
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                Log.w("BentokiVM", "Categories stream error", fsErr ?: error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
+
+    val notesState: StateFlow<UiState<List<NoteDocument>>> = if (isGuest || repository == null) {
+        guestNotesFlow
+            .map<List<NoteDocument>, UiState<List<NoteDocument>>> { notes ->
+                UiState.Success(
+                    notes.sortedWith(
+                        compareByDescending<NoteDocument> { it.pinned }
+                            .thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    )
+                )
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(guestNotesFlow.value))
+    } else {
+        repository.observeNotes(currentUserId)
+            .map<List<NoteDocument>, UiState<List<NoteDocument>>> { UiState.Success(it) }
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                val root = fsErr ?: error
+                Log.w("BentokiVM", "Notes stream error", root)
+                emit(UiState.Error(root.message ?: "Unable to sync notes right now."))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }
+
+    private val _selectedCategorySlug = MutableStateFlow("all")
+    val selectedCategorySlug: StateFlow<String> = _selectedCategorySlug.asStateFlow()
+
+    private val _activeCollectionId = MutableStateFlow<String?>(null)
+    val activeCollectionId: StateFlow<String?> = _activeCollectionId.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _bannerMessage = MutableStateFlow<String?>(null)
+    val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
+
+    private val _isAiBusy = MutableStateFlow(false)
+    val isAiBusy: StateFlow<Boolean> = _isAiBusy.asStateFlow()
+
+    private val _aiSummaryResult = MutableStateFlow<String?>(null)
+    val aiSummaryResult: StateFlow<String?> = _aiSummaryResult.asStateFlow()
+
+    private val _aiVoiceAnalysis = MutableStateFlow<VoiceAiAnalysis?>(null)
+    val aiVoiceAnalysis: StateFlow<VoiceAiAnalysis?> = _aiVoiceAnalysis.asStateFlow()
+
+    private val _deletedStack = MutableStateFlow<List<DeletedToastItem>>(emptyList())
+    val deletedStack: StateFlow<List<DeletedToastItem>> = _deletedStack.asStateFlow()
+
+    private val _searchUserResult = MutableStateFlow<UsernameEntry?>(null)
+    val searchUserResult: StateFlow<UsernameEntry?> = _searchUserResult.asStateFlow()
+
+    private val _searchUserStatus = MutableStateFlow<String?>(null)
+    val searchUserStatus: StateFlow<String?> = _searchUserStatus.asStateFlow()
+
+    private val _saveStatus = MutableStateFlow(if (isGuest) "Guest (Local)" else "Synced")
+    val saveStatus: StateFlow<String> = _saveStatus.asStateFlow()
+
+    init {
+        if (!isGuest && repository != null) {
+            viewModelScope.launch {
+                repository.ensureUserProfileInitialized(currentUserId)
+                    .onFailure { _bannerMessage.value = "Cloud sync warning: ${it.localizedMessage}" }
+            }
+        }
+    }
+
+    private fun sanitizeSlug(raw: String): String =
+        raw.lowercase().replace(Regex("[^a-z0-9_\\-]"), "_").trim('_').take(40).ifBlank { "category" }
+
+    fun selectCategory(slug: String) {
+        _selectedCategorySlug.value = slug
+        _activeCollectionId.value = null
+    }
+
+    fun openCollection(collectionId: String?) {
+        _activeCollectionId.value = collectionId
+    }
+
+    fun updateSearch(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun dismissBanner() {
+        _bannerMessage.value = null
+    }
+
+    fun clearAiSummary() {
+        _aiSummaryResult.value = null
+    }
+
+    fun clearVoiceAnalysis() {
+        _aiVoiceAnalysis.value = null
+    }
+
+    fun setDarkTheme(dark: Boolean) = viewModelScope.launch { preferences.setDarkTheme(dark) }
+    fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setHapticsEnabled(enabled) }
+    fun setGridView(grid: Boolean) = viewModelScope.launch { preferences.setGridView(grid) }
+    fun markIntroSeen() = viewModelScope.launch { preferences.setIntroSeen(true) }
+
+    fun createNoteAndOpen(
+        title: String = "",
+        noteType: String = "text",
+        colorTheme: String = "#F5EED8",
+        categoryId: String? = null,
+        emojiBadge: String? = null,
+        coverImageRef: String? = null,
+        blocks: List<NoteBlock> = emptyList(),
+        checklistItems: List<ChecklistItem> = emptyList(),
+        aiSummary: String? = null,
+        important: Boolean = false,
+        onCreated: (String) -> Unit
+    ) {
+        val resolvedCategory = categoryId ?: _selectedCategorySlug.value.takeIf { it != "all" && it != "important" && it != "todo" && it != "shared" }
+        val resolvedImportant = important || _selectedCategorySlug.value == "important"
+
+        if (isGuest || repository == null) {
+            val id = "guest_${UUID.randomUUID().toString().take(12)}"
+            val now = Timestamp.now()
+            val newNote = NoteDocument(
+                id = id,
+                ownerId = currentUserId,
+                memberUids = listOf(currentUserId),
+                editorUids = listOf(currentUserId),
+                parentCollectionId = _activeCollectionId.value,
+                categoryId = resolvedCategory,
+                title = title.trim().take(200),
+                noteType = noteType,
+                colorTheme = colorTheme.take(16),
+                emojiBadge = emojiBadge,
+                coverImageRef = coverImageRef,
+                aiSummary = aiSummary,
+                important = resolvedImportant,
+                blocks = blocks,
+                checklistItems = checklistItems,
+                createdAt = now,
+                updatedAt = now
+            )
+            guestNotesFlow.update { listOf(newNote) + it }
+            _saveStatus.value = "Saved locally"
+            onCreated(id)
+            return
+        }
+
+        viewModelScope.launch {
+            _saveStatus.value = "Creating…"
+            repository.createNote(
+                title = title,
+                noteType = noteType,
+                colorTheme = colorTheme,
+                categoryId = resolvedCategory,
+                parentCollectionId = _activeCollectionId.value,
+                emojiBadge = emojiBadge,
+                coverImageRef = coverImageRef,
+                blocks = blocks,
+                checklistItems = checklistItems,
+                aiSummary = aiSummary,
+                important = resolvedImportant
+            ).onSuccess { id ->
+                _saveStatus.value = "Saved"
+                onCreated(id)
+            }.onFailure {
+                _saveStatus.value = "Error"
+                _bannerMessage.value = it.localizedMessage ?: "Failed to create note"
+            }
+        }
+    }
+
+    fun saveNote(note: NoteDocument, isAutoDraft: Boolean = false) {
+        viewModelScope.launch {
+            _saveStatus.value = if (isAutoDraft) "Auto-draft…" else "Saving…"
+            preferences.saveDraftSummary(note.id, note.title.ifBlank { "Untitled Note" })
+            if (isGuest || repository == null) {
+                val updated = note.copy(updatedAt = Timestamp.now())
+                guestNotesFlow.update { list -> list.map { if (it.id == note.id) updated else it } }
+                _saveStatus.value = if (isAutoDraft) "Draft (local)" else "Saved locally"
+                return@launch
+            }
+            repository.saveNoteContent(note)
+                .onSuccess {
+                    _saveStatus.value = if (isAutoDraft) "Draft saved" else "Saved"
+                }
+                .onFailure {
+                    _saveStatus.value = "Retry save"
+                    _bannerMessage.value = it.localizedMessage ?: "Failed to save note"
+                }
+        }
+    }
+
+    fun toggleFavorite(note: NoteDocument) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == note.id) it.copy(favorite = !it.favorite, updatedAt = Timestamp.now()) else it }
+            }
+            return@launch
+        }
+        repository.toggleFavorite(note).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun toggleImportant(note: NoteDocument) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == note.id) it.copy(important = !it.important, updatedAt = Timestamp.now()) else it }
+            }
+            return@launch
+        }
+        repository.toggleImportant(note).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun togglePinned(note: NoteDocument) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == note.id) it.copy(pinned = !it.pinned, updatedAt = Timestamp.now()) else it }
+            }
+            return@launch
+        }
+        repository.togglePinned(note).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun toggleChecklistItem(note: NoteDocument, itemId: String) = viewModelScope.launch {
+        val updated = note.checklistItems.map { item ->
+            if (item.id == itemId) item.copy(done = !item.done) else item
+        }
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == note.id) it.copy(checklistItems = updated, updatedAt = Timestamp.now()) else it }
+            }
+            return@launch
+        }
+        repository.updateChecklist(note.id, updated)
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun softDeleteWithUndo(note: NoteDocument) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == note.id) it.copy(deletedAt = Timestamp.now(), updatedAt = Timestamp.now()) else it }
+            }
+            val toast = DeletedToastItem(note.id, note.title.ifBlank { "Note" })
+            _deletedStack.value = (_deletedStack.value + toast).takeLast(4)
+            launch {
+                delay(5000L)
+                _deletedStack.value = _deletedStack.value.filterNot { it.noteId == note.id }
+            }
+            return@launch
+        }
+        repository.softDeleteNote(note.id)
+            .onSuccess {
+                val toast = DeletedToastItem(note.id, note.title.ifBlank { "Note" })
+                _deletedStack.value = (_deletedStack.value + toast).takeLast(4)
+                launch {
+                    delay(5000L)
+                    _deletedStack.value = _deletedStack.value.filterNot { it.noteId == note.id }
+                }
+            }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun undoDelete(noteId: String) = viewModelScope.launch {
+        _deletedStack.value = _deletedStack.value.filterNot { it.noteId == noteId }
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == noteId) it.copy(deletedAt = null, updatedAt = Timestamp.now()) else it }
+            }
+            _bannerMessage.value = "Note restored"
+            return@launch
+        }
+        repository.restoreNote(noteId)
+            .onSuccess { _bannerMessage.value = "Note restored" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun restoreFromTrash(noteId: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == noteId) it.copy(deletedAt = null, updatedAt = Timestamp.now()) else it }
+            }
+            return@launch
+        }
+        repository.restoreNote(noteId).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun deleteForever(noteId: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list -> list.filterNot { it.id == noteId } }
+            return@launch
+        }
+        repository.permanentlyDeleteNote(noteId).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun createCategory(name: String, emoji: String, colorHex: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            val cleanName = name.trim().take(40)
+            if (cleanName.isNotEmpty()) {
+                val slug = sanitizeSlug(cleanName)
+                val now = Timestamp.now()
+                val newCat = NoteCategory(
+                    id = slug,
+                    userId = currentUserId,
+                    name = cleanName,
+                    slug = slug,
+                    emoji = emoji.ifBlank { "📝" },
+                    colorHex = colorHex,
+                    aiGenerated = false,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                guestCategoriesFlow.update { list ->
+                    (list.filterNot { it.slug == slug } + newCat)
+                }
+                _bannerMessage.value = "Category '$cleanName' saved locally"
+            }
+            return@launch
+        }
+        repository.createCategory(name, emoji, colorHex, aiGenerated = false)
+            .onSuccess { _bannerMessage.value = "Category '$name' saved" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun deleteCategory(slug: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            guestCategoriesFlow.update { list -> list.filterNot { it.slug == slug } }
+            return@launch
+        }
+        repository.deleteCategory(slug)
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun updateProfile(displayName: String, username: String, bio: String, photoUrl: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            val cleanName = displayName.trim().take(80).ifBlank { "Guest Creator" }
+            val cleanHandle = sanitizeSlug(username).take(36).ifBlank { "guest" }
+            guestProfileFlow.update { current ->
+                (current ?: GuestWorkspaceSeed.initialProfile()).copy(
+                    displayName = cleanName,
+                    username = cleanHandle,
+                    bio = bio.trim().take(240),
+                    photoUrl = photoUrl,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            _bannerMessage.value = "Guest profile updated locally"
+            return@launch
+        }
+        val oldUsername = profileState.value?.username ?: ""
+        repository.updateUserProfile(displayName, username, bio, photoUrl, oldUsername)
+            .onSuccess { _bannerMessage.value = "Profile updated" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun lookupCollaborator(username: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            _searchUserStatus.value = "Sign in with Google to search and invite collaborators."
+            return@launch
+        }
+        _searchUserStatus.value = "Searching…"
+        _searchUserResult.value = null
+        repository.findUserByUsername(username)
+            .onSuccess { entry ->
+                _searchUserResult.value = entry
+                _searchUserStatus.value = if (entry == null) "No user found for '@${username.removePrefix("@")}'" else "User found!"
+            }
+            .onFailure {
+                _searchUserStatus.value = it.localizedMessage ?: "Lookup failed"
+            }
+    }
+
+    fun clearCollaboratorSearch() {
+        _searchUserResult.value = null
+        _searchUserStatus.value = null
+    }
+
+    fun inviteCollaborator(note: NoteDocument, entry: UsernameEntry, role: String) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            _bannerMessage.value = "Sign in with Google to share notes."
+            return@launch
+        }
+        repository.addCollaborator(note, entry, role)
+            .onSuccess {
+                _bannerMessage.value = "Shared with @${entry.username} as $role"
+                clearCollaboratorSearch()
+            }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun removeCollaborator(note: NoteDocument, targetUid: String) = viewModelScope.launch {
+        if (isGuest || repository == null) return@launch
+        repository.removeCollaborator(note, targetUid)
+            .onSuccess { _bannerMessage.value = "Collaborator removed" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun generateShareLink(note: NoteDocument, role: String, onToken: (String) -> Unit) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            _bannerMessage.value = "Sign in with Google to create invite links."
+            return@launch
+        }
+        repository.createShareLink(note, role)
+            .onSuccess { token -> onToken(token) }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    // --- Real Firebase AI Logic Actions (works in both Cloud & Guest mode via App Check) ---
+
+    fun resortAllNotesWithAi(notes: List<NoteDocument>, categories: List<NoteCategory>) {
+        if (_isAiBusy.value) return
+        viewModelScope.launch {
+            _isAiBusy.value = true
+            _bannerMessage.value = "Gemini AI is sorting your notes…"
+            aiRepository.resortAllNotes(notes, categories)
+                .onSuccess { assignments ->
+                    val paletteCycle = listOf("#F5EED8", "#F8D856", "#B8E068", "#9EC5E5", "#DED4F5", "#E67550")
+                    var idx = 0
+                    for (item in assignments) {
+                        val color = paletteCycle[idx % paletteCycle.size]
+                        idx++
+                        if (isGuest || repository == null) {
+                            val slug = sanitizeSlug(item.categoryName)
+                            val now = Timestamp.now()
+                            guestCategoriesFlow.update { list ->
+                                list.filterNot { it.slug == slug } + NoteCategory(
+                                    id = slug,
+                                    userId = currentUserId,
+                                    name = item.categoryName.take(40),
+                                    slug = slug,
+                                    emoji = item.emoji.ifBlank { "📝" },
+                                    colorHex = color,
+                                    aiGenerated = true,
+                                    createdAt = now,
+                                    updatedAt = now
+                                )
+                            }
+                            guestNotesFlow.update { list ->
+                                list.map { note ->
+                                    if (note.id == item.noteId) note.copy(
+                                        categoryId = slug,
+                                        aiSummary = item.summary,
+                                        aiConfidence = item.confidence,
+                                        updatedAt = now
+                                    ) else note
+                                }
+                            }
+                        } else {
+                            val slug = repository.createCategory(
+                                name = item.categoryName,
+                                emoji = item.emoji,
+                                colorHex = color,
+                                aiGenerated = true
+                            ).getOrNull()
+                            if (slug != null) {
+                                repository.updateNoteCategory(item.noteId, slug, item.summary, item.confidence)
+                            }
+                        }
+                    }
+                    _bannerMessage.value = "Sorted ${assignments.size} notes with AI"
+                }
+                .onFailure { err ->
+                    _bannerMessage.value = "AI Sort failed: ${err.localizedMessage}"
+                }
+            _isAiBusy.value = false
+        }
+    }
+
+    fun summarizeNoteWithAi(note: NoteDocument) {
+        if (_isAiBusy.value) return
+        viewModelScope.launch {
+            _isAiBusy.value = true
+            val content = buildString {
+                note.checklistItems.forEach { append("- [${if (it.done) "x" else " "}] ${it.text}\n") }
+                note.blocks.forEach {
+                    if (it.text.isNotBlank()) append("${it.text}\n")
+                    if (it.transcript.isNotBlank()) append("Voice: ${it.transcript}\n")
+                }
+            }.ifBlank { note.title }
+            aiRepository.summarizeNote(note.title, content)
+                .onSuccess { summary ->
+                    _aiSummaryResult.value = summary
+                    saveNote(note.copy(aiSummary = summary), isAutoDraft = false)
+                }
+                .onFailure { err ->
+                    _bannerMessage.value = "AI Summary failed: ${err.localizedMessage}"
+                }
+            _isAiBusy.value = false
+        }
+    }
+
+    fun analyzeVoiceWithAi(transcript: String) {
+        if (_isAiBusy.value || transcript.isBlank()) return
+        viewModelScope.launch {
+            _isAiBusy.value = true
+            aiRepository.analyzeVoiceTranscript(transcript)
+                .onSuccess { _aiVoiceAnalysis.value = it }
+                .onFailure { _bannerMessage.value = "Voice AI failed: ${it.localizedMessage}" }
+            _isAiBusy.value = false
+        }
+    }
+}

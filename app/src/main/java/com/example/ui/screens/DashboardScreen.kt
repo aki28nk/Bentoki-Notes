@@ -1,0 +1,874 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.AppPreferences
+import com.example.data.ChecklistItem
+import com.example.data.NoteCategory
+import com.example.data.NoteDocument
+import com.example.data.UiState
+import com.example.data.UserProfile
+import com.example.ui.DeletedToastItem
+import com.example.ui.components.AvatarCircle
+import com.example.ui.components.CircleIconActionButton
+import com.example.ui.components.FrostedGlassContainer
+import com.example.ui.components.GradientStatusBarScrim
+import com.example.ui.components.MiniTrashUndoBar
+import com.example.ui.components.ThanosSnapOverlay
+import com.example.ui.theme.CoralTerracotta
+import com.example.ui.theme.LightBorder
+import com.example.ui.theme.LightCanvas
+import com.example.ui.theme.LightElevated
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianMutedText
+import com.example.ui.theme.SageGreen
+import com.example.ui.theme.SkyBlue
+import com.example.ui.theme.SolarYellow
+import com.example.ui.theme.WarmCream
+import com.example.util.LocalHaptics
+
+@Composable
+fun DashboardScreen(
+    notesState: UiState<List<NoteDocument>>,
+    categories: List<NoteCategory>,
+    profile: UserProfile?,
+    preferences: AppPreferences,
+    selectedCategorySlug: String,
+    activeCollectionId: String?,
+    searchQuery: String,
+    deletedStack: List<DeletedToastItem>,
+    isAiBusy: Boolean,
+    snapTriggerKey: Int,
+    snapDustColor: Color,
+    onSnapDone: () -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onOpenCollection: (String?) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onOpenNote: (String) -> Unit,
+    onCreateQuickNote: (noteType: String, colorHex: String, items: List<ChecklistItem>) -> Unit,
+    onOpenVoiceRecorder: () -> Unit,
+    onToggleFavorite: (NoteDocument) -> Unit,
+    onToggleChecklistItem: (NoteDocument, String) -> Unit,
+    onDeleteNoteWithSnap: (NoteDocument) -> Unit,
+    onUndoDelete: (String) -> Unit,
+    onResortWithAi: () -> Unit,
+    onToggleGridView: () -> Unit,
+    onOpenCategories: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHaptics.current
+    val isDark = preferences.darkTheme
+    val canvasBg = if (isDark) ObsidianCanvas else LightCanvas
+    val surfaceBg = if (isDark) ObsidianElevated else LightElevated
+    val borderCol = if (isDark) ObsidianBorder else LightBorder
+    val onCanvas = if (isDark) Color.White else Color(0xFF141414)
+    val mutedText = if (isDark) ObsidianMutedText else Color(0xFF6E6856)
+
+    var showRightMenuDrawer by remember { mutableStateOf(false) }
+    var showLeftNotesDrawer by remember { mutableStateOf(false) }
+    var showCreatePicker by remember { mutableStateOf(false) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    // Proper BackHandler hierarchy (fixes back-exit issue #15!)
+    BackHandler(enabled = showRightMenuDrawer || showLeftNotesDrawer || showCreatePicker || activeCollectionId != null) {
+        when {
+            showCreatePicker -> showCreatePicker = false
+            showRightMenuDrawer -> showRightMenuDrawer = false
+            showLeftNotesDrawer -> showLeftNotesDrawer = false
+            activeCollectionId != null -> onOpenCollection(null)
+        }
+    }
+
+    val allNotes = (notesState as? UiState.Success)?.data.orEmpty().filter { !it.isTrashed() }
+    val activeCollection = allNotes.firstOrNull { it.id == activeCollectionId }
+    val regularNotes = allNotes.filter { it.noteType != "collection" }
+    val collections = allNotes.filter { it.noteType == "collection" }
+
+    val filteredNotes = remember(allNotes, selectedCategorySlug, activeCollectionId, searchQuery) {
+        val base = when {
+            activeCollectionId != null -> regularNotes.filter { it.parentCollectionId == activeCollectionId }
+            selectedCategorySlug == "all" -> allNotes
+            selectedCategorySlug == "important" -> regularNotes.filter { it.important }
+            selectedCategorySlug == "todo" -> regularNotes.filter { it.noteType == "checklist" || it.checklistItems.isNotEmpty() }
+            selectedCategorySlug == "shared" -> regularNotes.filter { it.isSharedWithOthers() }
+            else -> regularNotes.filter { it.categoryId == selectedCategorySlug }
+        }
+        if (searchQuery.isBlank()) base
+        else base.filter {
+            it.title.contains(searchQuery, ignoreCase = true) ||
+                it.blocks.any { b -> b.text.contains(searchQuery, ignoreCase = true) || b.transcript.contains(searchQuery, ignoreCase = true) } ||
+                it.checklistItems.any { c -> c.text.contains(searchQuery, ignoreCase = true) }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(canvasBg)
+            // Swipe left-to-right opens AI-style notes list sidebar; right-to-left opens menu!
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onHorizontalDrag = { _, delta -> dragAccum += delta },
+                    onDragEnd = {
+                        if (dragAccum > 140f && !showRightMenuDrawer) {
+                            haptics.toggle()
+                            showLeftNotesDrawer = true
+                        } else if (dragAccum < -140f && !showLeftNotesDrawer) {
+                            haptics.toggle()
+                            showRightMenuDrawer = true
+                        }
+                        dragAccum = 0f
+                    }
+                )
+            }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // Top Header ("My\nNotes" + :: 4-dot grid icon button)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                if (activeCollection != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircleIconActionButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to all notes",
+                            onClick = { onOpenCollection(null) },
+                            containerColor = surfaceBg,
+                            iconColor = onCanvas,
+                            borderColor = borderCol
+                        )
+                        Column {
+                            Text(activeCollection.emojiBadge ?: "📁", fontSize = 18.sp)
+                            Text(
+                                activeCollection.title,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = onCanvas
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "My\nNotes",
+                        style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = onCanvas
+                    )
+                }
+
+                // 4-dot menu icon button (::)
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(surfaceBg)
+                        .border(1.dp, borderCol, CircleShape)
+                        .testTag("dashboard_menu_button")
+                        .clickable {
+                            haptics.tap()
+                            showRightMenuDrawer = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isAiBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Horizontal Category Pill Bar
+            if (activeCollection == null) {
+                val tabs = buildList {
+                    add(Triple("all", "All", regularNotes.size))
+                    add(Triple("important", "Important", regularNotes.count { it.important }))
+                    add(Triple("todo", "To-do", regularNotes.count { it.noteType == "checklist" || it.checklistItems.isNotEmpty() }))
+                    add(Triple("shared", "Shared", regularNotes.count { it.isSharedWithOthers() }))
+                    categories.forEach { cat ->
+                        add(Triple(cat.slug, "${cat.emoji} ${cat.name}", regularNotes.count { it.categoryId == cat.slug }))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { (slug, label, count) ->
+                        val active = selectedCategorySlug == slug
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) surfaceBg else Color.Transparent)
+                                .border(
+                                    width = if (active) 1.5.dp else 1.dp,
+                                    color = if (active) onCanvas else borderCol,
+                                    shape = CircleShape
+                                )
+                                .testTag("category_pill_$slug")
+                                .clickable {
+                                    haptics.tick()
+                                    onSelectCategory(slug)
+                                }
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                                    ),
+                                    color = if (active) onCanvas else mutedText
+                                )
+                                if (active || slug == "all") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isDark) Color(0xFF2B2B30) else Color(0xFFE5DFD2)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = onCanvas
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            when (notesState) {
+                is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = WarmCream)
+                }
+                is UiState.Error -> Box(
+                    Modifier.fillMaxSize().padding(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(notesState.message, color = CoralTerracotta, style = MaterialTheme.typography.bodyLarge)
+                }
+                is UiState.Success -> {
+                    if (filteredNotes.isEmpty()) {
+                        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("No notes here yet", style = MaterialTheme.typography.titleLarge, color = onCanvas)
+                                Text(
+                                    "Tap + below to create a note, checklist, or folder, or swipe right for your archive.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = mutedText
+                                )
+                            }
+                        }
+                    } else if (preferences.gridView) {
+                        // True 2-column Bento grid interspersed with full-width cream Collection banners
+                        val bentoRows = remember(filteredNotes) { buildBentoRows(filteredNotes) }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(bentoRows, key = { it.key }) { row ->
+                                when (row) {
+                                    is BentoRow.FullCollection -> {
+                                        val count = regularNotes.count { it.parentCollectionId == row.note.id }
+                                        CollectionBannerCard(
+                                            note = row.note,
+                                            itemCount = count,
+                                            onOpen = { onOpenCollection(row.note.id) },
+                                            onToggleFavorite = { onToggleFavorite(row.note) }
+                                        )
+                                    }
+                                    is BentoRow.Pair -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            BentoNoteCard(
+                                                note = row.left,
+                                                onOpen = { onOpenNote(row.left.id) },
+                                                onToggleFavorite = { onToggleFavorite(row.left) },
+                                                onToggleChecklistItem = { onToggleChecklistItem(row.left, it) },
+                                                onDeleteSnap = { onDeleteNoteWithSnap(row.left) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (row.right != null) {
+                                                BentoNoteCard(
+                                                    note = row.right,
+                                                    onOpen = { onOpenNote(row.right.id) },
+                                                    onToggleFavorite = { onToggleFavorite(row.right) },
+                                                    onToggleChecklistItem = { onToggleChecklistItem(row.right, it) },
+                                                    onDeleteSnap = { onDeleteNoteWithSnap(row.right) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            } else {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // List view toggle
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(filteredNotes, key = { it.id }) { note ->
+                                if (note.noteType == "collection") {
+                                    CollectionBannerCard(
+                                        note = note,
+                                        itemCount = regularNotes.count { it.parentCollectionId == note.id },
+                                        onOpen = { onOpenCollection(note.id) },
+                                        onToggleFavorite = { onToggleFavorite(note) }
+                                    )
+                                } else {
+                                    BentoNoteCard(
+                                        note = note,
+                                        onOpen = { onOpenNote(note.id) },
+                                        onToggleFavorite = { onToggleFavorite(note) },
+                                        onToggleChecklistItem = { onToggleChecklistItem(note, it) },
+                                        onDeleteSnap = { onDeleteNoteWithSnap(note) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top Gradient Status Bar Scrim (Feedback #1!)
+        GradientStatusBarScrim(
+            baseColor = canvasBg,
+            isDark = isDark,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        // Mini Trash Undo Bar after Thanos snap
+        MiniTrashUndoBar(
+            deletedItems = deletedStack,
+            onUndo = onUndoDelete,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+
+        // Create quick-picker popup above dock
+        AnimatedVisibility(
+            visible = showCreatePicker,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 96.dp)
+        ) {
+            FrostedGlassContainer(
+                shape = RoundedCornerShape(28.dp),
+                tintColor = Color(0xEA17171C),
+                borderColor = Color(0x38FFFFFF)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CreateQuickChip("Note", Icons.Rounded.Add, WarmCream) {
+                        showCreatePicker = false
+                        onCreateQuickNote("text", "#F5EED8", emptyList())
+                    }
+                    CreateQuickChip("To-do", Icons.Rounded.Checklist, CoralTerracotta) {
+                        showCreatePicker = false
+                        onCreateQuickNote(
+                            "checklist",
+                            "#E67550",
+                            listOf(ChecklistItem(text = "First task", done = false))
+                        )
+                    }
+                    CreateQuickChip("Image", Icons.Rounded.Image, SolarYellow) {
+                        showCreatePicker = false
+                        onCreateQuickNote("image", "#F8D856", emptyList())
+                    }
+                    CreateQuickChip("Folder", Icons.Rounded.CreateNewFolder, SageGreen) {
+                        showCreatePicker = false
+                        onCreateQuickNote("collection", "#F5EED8", emptyList())
+                    }
+                }
+            }
+        }
+
+        // Floating Bottom Glassmorphic Action Dock (+ and Mic)
+        FrostedGlassContainer(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+            shape = CircleShape,
+            tintColor = if (isDark) Color(0xB825252B) else Color(0xCCFFFFFF),
+            borderColor = if (isDark) Color(0x40FFFFFF) else Color(0x28000000),
+            borderWidth = 1.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black)
+                        .testTag("fab_create_note")
+                        .clickable {
+                            haptics.toggle()
+                            showCreatePicker = !showCreatePicker
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (showCreatePicker) Icons.Rounded.Close else Icons.Rounded.Add,
+                        contentDescription = "Create note",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x55484852))
+                        .testTag("fab_voice_note")
+                        .clickable {
+                            haptics.toggle()
+                            onOpenVoiceRecorder()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Voice AI note",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+
+        // Left-to-Right Swipe Drawer: AI-App-Style Notes List Sidebar (#52)
+        AnimatedVisibility(
+            visible = showLeftNotesDrawer,
+            enter = slideInHorizontally { -it } + fadeIn(),
+            exit = slideOutHorizontally { -it } + fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { showLeftNotesDrawer = false }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.82f)
+                        .clickable(enabled = false) {},
+                    color = if (isDark) Color(0xFF111115) else LightCanvas,
+                    shape = RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp),
+                    border = BorderStroke(1.dp, borderCol)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("All Notes", style = MaterialTheme.typography.headlineMedium, color = onCanvas)
+                            CircleIconActionButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "Close sidebar",
+                                onClick = { showLeftNotesDrawer = false },
+                                containerColor = surfaceBg,
+                                iconColor = onCanvas,
+                                borderColor = borderCol,
+                                visualSize = 40.dp
+                            )
+                        }
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
+                            placeholder = { Text("Search notes…") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            singleLine = true,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = onCanvas,
+                                unfocusedTextColor = onCanvas,
+                                focusedBorderColor = SolarYellow,
+                                unfocusedBorderColor = borderCol
+                            )
+                        )
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredNotes, key = { "side_${it.id}" }) { n ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(surfaceBg)
+                                        .clickable {
+                                            showLeftNotesDrawer = false
+                                            if (n.noteType == "collection") onOpenCollection(n.id) else onOpenNote(n.id)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(com.example.ui.theme.parseHexColor(n.colorTheme))
+                                    )
+                                    Text(
+                                        n.title.ifBlank { "Untitled" },
+                                        color = onCanvas,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right-to-Left Swipe Drawer: Quick Menu & AI Actions (#51)
+        AnimatedVisibility(
+            visible = showRightMenuDrawer,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { showRightMenuDrawer = false }
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.78f)
+                        .clickable(enabled = false) {},
+                    color = if (isDark) Color(0xFF111115) else LightCanvas,
+                    shape = RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp),
+                    border = BorderStroke(1.dp, borderCol)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AvatarCircle(
+                                    photoRef = profile?.photoUrl,
+                                    displayName = profile?.displayName ?: "Bentoki",
+                                    size = 42.dp
+                                )
+                                Column {
+                                    Text(profile?.displayName ?: "Bentoki", color = onCanvas, style = MaterialTheme.typography.titleMedium)
+                                    Text("@${profile?.username ?: "creator"}", color = mutedText, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            CircleIconActionButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "Close menu",
+                                onClick = { showRightMenuDrawer = false },
+                                containerColor = surfaceBg,
+                                iconColor = onCanvas,
+                                borderColor = borderCol,
+                                visualSize = 40.dp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        DrawerActionRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = if (isAiBusy) "Sorting with Gemini…" else "Re-sort All with AI",
+                            subtitle = "Smart categories & summaries",
+                            tint = SolarYellow,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_resort_ai"
+                        ) {
+                            showRightMenuDrawer = false
+                            onResortWithAi()
+                        }
+                        DrawerActionRow(
+                            icon = if (preferences.gridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                            title = if (preferences.gridView) "Switch to List View" else "Switch to Bento Grid",
+                            subtitle = "Change dashboard layout",
+                            tint = SkyBlue,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_toggle_view"
+                        ) {
+                            showRightMenuDrawer = false
+                            onToggleGridView()
+                        }
+                        DrawerActionRow(
+                            icon = Icons.Rounded.Category,
+                            title = "Manage Categories",
+                            subtitle = "All emojis & folder colors",
+                            tint = SageGreen,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_categories"
+                        ) {
+                            showRightMenuDrawer = false
+                            onOpenCategories()
+                        }
+                        DrawerActionRow(
+                            icon = Icons.Rounded.Settings,
+                            title = "Settings & Profile",
+                            subtitle = "Theme, haptics, avatar, trash",
+                            tint = CoralTerracotta,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_settings"
+                        ) {
+                            showRightMenuDrawer = false
+                            onOpenSettings()
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            "Tip: Swipe left/right anywhere on the dashboard for quick access.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = mutedText
+                        )
+                    }
+                }
+            }
+        }
+
+        // Thanos Dust Particle Disintegration Overlay
+        ThanosSnapOverlay(
+            triggerKey = snapTriggerKey,
+            dustColor = snapDustColor,
+            onAnimationDone = onSnapDone
+        )
+    }
+}
+
+@Composable
+private fun CreateQuickChip(
+    label: String,
+    icon: ImageVector,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(color),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = label, tint = Color(0xFF141414), modifier = Modifier.size(20.dp))
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = WarmCream)
+    }
+}
+
+@Composable
+private fun DrawerActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color,
+    surface: Color,
+    onCanvas: Color,
+    muted: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(surface)
+            .testTag(testTag)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).clip(CircleShape).background(tint.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Column {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = onCanvas)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = muted)
+        }
+    }
+}
+
+private sealed class BentoRow(val key: String) {
+    data class Pair(val left: NoteDocument, val right: NoteDocument?) : BentoRow("pair_${left.id}_${right?.id ?: "none"}")
+    data class FullCollection(val note: NoteDocument) : BentoRow("col_${note.id}")
+}
+
+private fun buildBentoRows(notes: List<NoteDocument>): List<BentoRow> {
+    val rows = mutableListOf<BentoRow>()
+    val normals = notes.filter { it.noteType != "collection" }
+    val collections = notes.filter { it.noteType == "collection" }
+
+    var nIdx = 0
+    var cIdx = 0
+    while (nIdx < normals.size || cIdx < collections.size) {
+        if (nIdx < normals.size) {
+            val left = normals[nIdx++]
+            val right = if (nIdx < normals.size) normals[nIdx++] else null
+            rows.add(BentoRow.Pair(left, right))
+        }
+        if (cIdx < collections.size) {
+            rows.add(BentoRow.FullCollection(collections[cIdx++]))
+        }
+    }
+    return rows
+}

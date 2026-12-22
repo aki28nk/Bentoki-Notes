@@ -1,0 +1,444 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.AiRepository
+import com.example.auth.attemptAutoSignIn
+import com.example.auth.signOutUser
+import com.example.data.ChecklistItem
+import com.example.data.GuestWorkspaceSeed
+import com.example.data.MoonshipPreferences
+import com.example.data.MoonshipRepository
+import com.example.data.NoteBlock
+import com.example.data.UiState
+import com.example.firebase.configureAppCheck
+import com.example.ui.MoonshipViewModel
+import com.example.ui.components.CategoryManagerSheet
+import com.example.ui.components.ExportSheet
+import com.example.ui.components.MatrixIntroScreen
+import com.example.ui.components.SettingsSheet
+import com.example.ui.components.SocialShareSheet
+import com.example.ui.components.VoiceRecorderSheet
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.NoteEditorScreen
+import com.example.ui.theme.CoralTerracotta
+import com.example.ui.theme.MoonshipTheme
+import com.example.ui.theme.WarmCream
+import com.example.ui.theme.parseHexColor
+import com.example.util.HapticFeedbackManager
+import com.example.util.LocalHaptics
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent BEFORE Compose UI or ViewModels
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        setContent {
+            MoonshipAppRoot()
+        }
+    }
+}
+
+@Composable
+private fun MoonshipAppRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferences = remember(context) { MoonshipPreferences(context.applicationContext) }
+    val prefs by preferences.preferencesFlow.collectAsStateWithLifecycle(
+        initialValue = com.example.data.AppPreferences()
+    )
+    val haptics = remember(context) { HapticFeedbackManager(context.applicationContext, prefs.hapticsEnabled) }
+    haptics.enabled = prefs.hapticsEnabled
+
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    var checkedAutoSignIn by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!checkedAutoSignIn && currentUser == null) {
+            checkedAutoSignIn = true
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = CredentialManager.create(context),
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
+    }
+
+    LaunchedEffect(currentUser) {
+        if (currentUser != null && prefs.guestMode) {
+            preferences.setGuestMode(false)
+        }
+    }
+
+    CompositionLocalProvider(LocalHaptics provides haptics) {
+        MoonshipTheme(darkTheme = prefs.darkTheme) {
+            // First-time-only Matrix + Apple "hello" intro (never shown in menu, never repeated!)
+            if (!prefs.introSeen) {
+                MatrixIntroScreen(
+                    onFinished = {
+                        scope.launch { preferences.setIntroSeen(true) }
+                    }
+                )
+            } else if (currentUser == null && !prefs.guestMode) {
+                AuthScreen(
+                    onAuthSuccess = {
+                        scope.launch { preferences.setGuestMode(false) }
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onContinueAsGuest = {
+                        scope.launch { preferences.setGuestMode(true) }
+                    }
+                )
+            } else {
+                val isGuest = currentUser == null
+                val uid = currentUser?.uid ?: GuestWorkspaceSeed.GUEST_USER_ID
+                key(uid) {
+                    AuthenticatedMoonshipApp(
+                        currentUserId = uid,
+                        isGuest = isGuest,
+                        preferences = preferences,
+                        onAuthUpgraded = {
+                            scope.launch { preferences.setGuestMode(false) }
+                            currentUser = Firebase.auth.currentUser
+                        },
+                        onExitGuest = {
+                            scope.launch { preferences.setGuestMode(false) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedMoonshipApp(
+    currentUserId: String,
+    isGuest: Boolean,
+    preferences: MoonshipPreferences,
+    onAuthUpgraded: () -> Unit,
+    onExitGuest: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHaptics.current
+
+    val viewModel: MoonshipViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val repo = if (isGuest) null else {
+                    val dbId = app.getString(R.string.firestore_database_id)
+                    MoonshipRepository(FirebaseFirestore.getInstance(dbId))
+                }
+                MoonshipViewModel(
+                    repository = repo,
+                    preferences = preferences,
+                    aiRepository = AiRepository(),
+                    currentUserId = currentUserId,
+                    isGuest = isGuest
+                )
+            }
+        }
+    )
+
+    val notesState by viewModel.notesState.collectAsStateWithLifecycle()
+    val categories by viewModel.categoriesState.collectAsStateWithLifecycle()
+    val profile by viewModel.profileState.collectAsStateWithLifecycle()
+    val prefs by viewModel.appPreferences.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategorySlug.collectAsStateWithLifecycle()
+    val activeCollectionId by viewModel.activeCollectionId.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val deletedStack by viewModel.deletedStack.collectAsStateWithLifecycle()
+    val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
+    val isAiBusy by viewModel.isAiBusy.collectAsStateWithLifecycle()
+    val aiSummaryResult by viewModel.aiSummaryResult.collectAsStateWithLifecycle()
+    val aiVoiceAnalysis by viewModel.aiVoiceAnalysis.collectAsStateWithLifecycle()
+    val searchUserResult by viewModel.searchUserResult.collectAsStateWithLifecycle()
+    val searchUserStatus by viewModel.searchUserStatus.collectAsStateWithLifecycle()
+    val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
+
+    var activeNoteId by remember { mutableStateOf<String?>(null) }
+    var showVoiceSheet by remember { mutableStateOf(false) }
+    var showCategorySheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showShareSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var snapTriggerKey by remember { mutableIntStateOf(0) }
+    var snapDustColor by remember { mutableStateOf(CoralTerracotta) }
+
+    val allNotes = (notesState as? UiState.Success)?.data.orEmpty()
+    val activeNote = allNotes.firstOrNull { it.id == activeNoteId }
+    val trashedNotes = allNotes.filter { it.isTrashed() }
+
+    LaunchedEffect(bannerMessage) {
+        if (bannerMessage != null) {
+            delay(3600L)
+            viewModel.dismissBanner()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (activeNote != null) {
+            NoteEditorScreen(
+                note = activeNote,
+                saveStatus = saveStatus,
+                isAiBusy = isAiBusy,
+                aiSummaryResult = aiSummaryResult,
+                onClearAiSummary = viewModel::clearAiSummary,
+                onSave = viewModel::saveNote,
+                onBack = { activeNoteId = null },
+                onOpenShareSheet = { showShareSheet = true },
+                onOpenExportSheet = { showExportSheet = true },
+                onOpenVoiceSheet = { showVoiceSheet = true },
+                onSummarizeWithAi = viewModel::summarizeNoteWithAi,
+                onDeleteWithSnap = { target ->
+                    haptics.snapDelete()
+                    snapDustColor = parseHexColor(target.colorTheme)
+                    snapTriggerKey++
+                    activeNoteId = null
+                    viewModel.softDeleteWithUndo(target)
+                }
+            )
+        } else {
+            DashboardScreen(
+                notesState = notesState,
+                categories = categories,
+                profile = profile,
+                preferences = prefs,
+                selectedCategorySlug = selectedCategory,
+                activeCollectionId = activeCollectionId,
+                searchQuery = searchQuery,
+                deletedStack = deletedStack,
+                isAiBusy = isAiBusy,
+                snapTriggerKey = snapTriggerKey,
+                snapDustColor = snapDustColor,
+                onSnapDone = { snapTriggerKey = 0 },
+                onSelectCategory = viewModel::selectCategory,
+                onOpenCollection = viewModel::openCollection,
+                onSearchChange = viewModel::updateSearch,
+                onOpenNote = { id -> activeNoteId = id },
+                onCreateQuickNote = { noteType, colorHex, items ->
+                    viewModel.createNoteAndOpen(
+                        title = if (noteType == "collection") "New Collection" else "",
+                        noteType = noteType,
+                        colorTheme = colorHex,
+                        emojiBadge = if (noteType == "collection") "📁" else null,
+                        checklistItems = items
+                    ) { newId ->
+                        if (noteType != "collection") activeNoteId = newId
+                    }
+                },
+                onOpenVoiceRecorder = { showVoiceSheet = true },
+                onToggleFavorite = viewModel::toggleFavorite,
+                onToggleChecklistItem = viewModel::toggleChecklistItem,
+                onDeleteNoteWithSnap = { target ->
+                    haptics.snapDelete()
+                    snapDustColor = parseHexColor(target.colorTheme)
+                    snapTriggerKey++
+                    viewModel.softDeleteWithUndo(target)
+                },
+                onUndoDelete = viewModel::undoDelete,
+                onResortWithAi = { viewModel.resortAllNotesWithAi(allNotes, categories) },
+                onToggleGridView = { viewModel.setGridView(!prefs.gridView) },
+                onOpenCategories = { showCategorySheet = true },
+                onOpenSettings = { showSettingsSheet = true }
+            )
+        }
+
+        // Non-blocking frosted toast banner
+        AnimatedVisibility(
+            visible = bannerMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 8.dp, start = 20.dp, end = 20.dp)
+        ) {
+            if (bannerMessage != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xE618181D),
+                    shadowElevation = 8.dp
+                ) {
+                    TextButton(onClick = viewModel::dismissBanner) {
+                        Text(
+                            text = bannerMessage!!,
+                            color = WarmCream,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Modals & Sheets ---
+    if (showVoiceSheet) {
+        VoiceRecorderSheet(
+            aiAnalysis = aiVoiceAnalysis,
+            isAiBusy = isAiBusy,
+            onAnalyzeWithAi = viewModel::analyzeVoiceWithAi,
+            onSaveVoiceNote = { transcript, duration, waveform, analysis ->
+                val voiceBlock = NoteBlock(
+                    type = "voice",
+                    text = transcript,
+                    transcript = transcript,
+                    voiceDurationSec = duration,
+                    waveform = waveform
+                )
+                val targetNote = activeNote
+                if (targetNote != null) {
+                    viewModel.saveNote(
+                        targetNote.copy(
+                            blocks = targetNote.blocks + voiceBlock,
+                            aiSummary = analysis?.summary ?: targetNote.aiSummary
+                        ),
+                        isAutoDraft = false
+                    )
+                } else {
+                    val actions = analysis?.actionItems.orEmpty().map { ChecklistItem(text = it, done = false) }
+                    viewModel.createNoteAndOpen(
+                        title = analysis?.title ?: "Voice Note",
+                        noteType = "voice",
+                        colorTheme = "#9EC5E5",
+                        blocks = listOf(voiceBlock),
+                        checklistItems = actions,
+                        aiSummary = analysis?.summary
+                    ) { newId -> activeNoteId = newId }
+                }
+                viewModel.clearVoiceAnalysis()
+                showVoiceSheet = false
+            },
+            onDismiss = {
+                viewModel.clearVoiceAnalysis()
+                showVoiceSheet = false
+            }
+        )
+    }
+
+    if (showCategorySheet) {
+        CategoryManagerSheet(
+            categories = categories,
+            onCreateCategory = viewModel::createCategory,
+            onDeleteCategory = viewModel::deleteCategory,
+            onDismiss = { showCategorySheet = false }
+        )
+    }
+
+    if (showSettingsSheet) {
+        SettingsSheet(
+            profile = profile,
+            preferences = prefs,
+            trashedNotes = trashedNotes,
+            isGuest = isGuest,
+            onAuthSuccess = {
+                showSettingsSheet = false
+                onAuthUpgraded()
+            },
+            onSaveProfile = viewModel::updateProfile,
+            onToggleDarkTheme = viewModel::setDarkTheme,
+            onToggleHaptics = viewModel::setHapticsEnabled,
+            onRestoreNote = viewModel::restoreFromTrash,
+            onDeleteForever = viewModel::deleteForever,
+            onSignOut = {
+                showSettingsSheet = false
+                if (isGuest) {
+                    onExitGuest()
+                } else {
+                    signOutUser(
+                        credentialManager = CredentialManager.create(context),
+                        scope = scope
+                    )
+                }
+            },
+            onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    if (showShareSheet && activeNote != null) {
+        SocialShareSheet(
+            note = activeNote,
+            currentUserId = currentUserId,
+            isGuest = isGuest,
+            onAuthSuccess = {
+                showShareSheet = false
+                onAuthUpgraded()
+            },
+            searchResult = searchUserResult,
+            searchStatus = searchUserStatus,
+            onLookupUser = viewModel::lookupCollaborator,
+            onInviteUser = { entry, role -> viewModel.inviteCollaborator(activeNote, entry, role) },
+            onRemoveCollaborator = { targetUid -> viewModel.removeCollaborator(activeNote, targetUid) },
+            onGenerateShareLink = { role, onToken -> viewModel.generateShareLink(activeNote, role, onToken) },
+            onDismiss = {
+                viewModel.clearCollaboratorSearch()
+                showShareSheet = false
+            }
+        )
+    }
+
+    if (showExportSheet && activeNote != null) {
+        ExportSheet(
+            note = activeNote,
+            onDismiss = { showExportSheet = false }
+        )
+    }
+}

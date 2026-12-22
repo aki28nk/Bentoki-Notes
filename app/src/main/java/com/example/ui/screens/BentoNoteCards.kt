@@ -1,0 +1,391 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.data.NoteDocument
+import com.example.ui.components.RelativeTimeLabel
+import com.example.ui.theme.CoralCompletedText
+import com.example.ui.theme.contrastingInk
+import com.example.ui.theme.contrastingMutedInk
+import com.example.ui.theme.isDarkSurface
+import com.example.ui.theme.parseHexColor
+import com.example.util.ImageStorageHelper
+import com.example.util.LocalHaptics
+import java.io.File
+
+@Composable
+fun CollectionBannerCard(
+    note: NoteDocument,
+    itemCount: Int,
+    onOpen: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHaptics.current
+    val bg = parseHexColor(note.colorTheme)
+    val ink = bg.contrastingInk()
+    val muted = bg.contrastingMutedInk()
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("collection_card_${note.id}")
+            .clip(RoundedCornerShape(32.dp))
+            .clickable {
+                haptics.tap()
+                onOpen()
+            },
+        shape = RoundedCornerShape(32.dp),
+        color = bg
+    ) {
+        Column {
+            // Subtle top handle notch echoing the reference
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .width(26.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.25f))
+                    .align(Alignment.CenterHorizontally)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (bg.isDarkSurface()) 0.14f else 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(note.emojiBadge ?: "📁", fontSize = 24.sp)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$itemCount Notes",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = muted
+                    )
+                    Text(
+                        text = note.title.ifBlank { "Collection" },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                HeartBadgeButton(
+                    favorite = note.favorite,
+                    ink = ink,
+                    onClick = {
+                        haptics.toggle()
+                        onToggleFavorite()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun BentoNoteCard(
+    note: NoteDocument,
+    onOpen: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleChecklistItem: (String) -> Unit,
+    onDeleteSnap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHaptics.current
+    val bg = parseHexColor(note.colorTheme)
+    val ink = bg.contrastingInk()
+    val muted = bg.contrastingMutedInk()
+    val isCoral = note.colorTheme.equals("#E67550", ignoreCase = true)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .testTag("note_card_${note.id}")
+            .clip(RoundedCornerShape(28.dp))
+            .combinedClickable(
+                onClick = {
+                    haptics.tap()
+                    onOpen()
+                },
+                onLongClick = {
+                    haptics.snapDelete()
+                    onDeleteSnap()
+                }
+            ),
+        shape = RoundedCornerShape(28.dp),
+        color = bg
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Subtle top handle notch matching visual reference
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .width(24.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.22f))
+                    .align(Alignment.CenterHorizontally)
+            )
+
+            // Title + Heart row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 10.dp, top = 8.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = note.title.ifBlank { "Untitled" },
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (note.pinned) {
+                            Icon(Icons.Rounded.PushPin, contentDescription = "Pinned", tint = muted, modifier = Modifier.size(11.dp))
+                        }
+                        if (note.important) {
+                            Icon(Icons.Rounded.Star, contentDescription = "Important", tint = ink, modifier = Modifier.size(12.dp))
+                        }
+                        if (note.isSharedWithOthers()) {
+                            Icon(Icons.Rounded.Group, contentDescription = "Shared", tint = muted, modifier = Modifier.size(12.dp))
+                        }
+                        val ms = note.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        Text(
+                            text = RelativeTimeLabel(ms),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = muted,
+                            maxLines = 1
+                        )
+                    }
+                }
+                HeartBadgeButton(
+                    favorite = note.favorite,
+                    ink = ink,
+                    onClick = {
+                        haptics.toggle()
+                        onToggleFavorite()
+                    }
+                )
+            }
+
+            when {
+                note.checklistItems.isNotEmpty() -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        note.checklistItems.take(4).forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptics.toggle()
+                                        onToggleChecklistItem(item.id)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(if (item.done) ink.copy(alpha = 0.25f) else Color.Transparent)
+                                        .border(1.4.dp, ink.copy(alpha = if (item.done) 0.35f else 0.8f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (item.done) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Done", tint = ink, modifier = Modifier.size(12.dp))
+                                    }
+                                }
+                                Text(
+                                    text = item.text,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None
+                                    ),
+                                    color = if (item.done && isCoral) CoralCompletedText else if (item.done) muted else ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                !note.coverImageRef.isNullOrBlank() || note.blocks.any { it.imageRefs.isNotEmpty() } -> {
+                    val imgRef = note.coverImageRef ?: note.blocks.firstNotNullOfOrNull { it.imageRefs.firstOrNull() }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val drawableRes = ImageStorageHelper.resolveDrawableRes(imgRef)
+                    val localFile = imgRef?.takeIf { !it.startsWith("drawable:") && !it.startsWith("http") }?.let { File(it) }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 112.dp, max = 148.dp)
+                            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                    ) {
+                        when {
+                            drawableRes != null -> Image(
+                                painter = painterResource(drawableRes),
+                                contentDescription = note.title,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                            )
+                            localFile != null && localFile.exists() -> AsyncImage(
+                                model = localFile,
+                                contentDescription = note.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                            )
+                        }
+                    }
+                }
+
+                note.noteType == "voice" -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = "Voice note", tint = ink, modifier = Modifier.size(18.dp))
+                            val heights = listOf(10, 20, 14, 24, 18, 12, 22, 16, 10)
+                            heights.forEach { h ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(h.dp)
+                                        .clip(CircleShape)
+                                        .background(ink.copy(alpha = 0.72f))
+                                )
+                            }
+                        }
+                        Text(
+                            text = note.aiSummary ?: note.blocks.firstOrNull()?.transcript ?: "Voice memo",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ink.copy(alpha = 0.85f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                else -> {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val preview = note.blocks.firstOrNull { it.text.isNotBlank() }?.text
+                        ?: note.aiSummary
+                        ?: "Tap to write or sketch"
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ink.copy(alpha = 0.82f),
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeartBadgeButton(
+    favorite: Boolean,
+    ink: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(ink.copy(alpha = 0.12f))
+            .border(BorderStroke(1.dp, ink.copy(alpha = 0.18f)), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            contentDescription = if (favorite) "Unfavorite" else "Favorite",
+            tint = if (favorite) ink else ink.copy(alpha = 0.8f),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}

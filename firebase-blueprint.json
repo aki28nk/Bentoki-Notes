@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile storing PII email and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "email": { "type": "string", "description": "Private email address (owner-only)." },
+        "displayName": { "type": "string", "description": "User full display name." },
+        "username": { "type": "string", "description": "Unique handle without @ prefix." },
+        "bio": { "type": "string", "description": "Short profile bio." },
+        "photoUrl": { "type": "string", "description": "Avatar URL, resource key, or compact reference." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated on write." }
+      },
+      "required": ["userId", "email", "displayName", "username", "createdAt", "updatedAt"]
+    },
+    "UsernameEntry": {
+      "title": "UsernameEntry",
+      "description": "Public username lookup entry (no PII/email) for collaborator discovery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "username": { "type": "string", "description": "Exact handle." },
+        "photoUrl": { "type": "string", "description": "Avatar key or URL." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "displayName", "username", "createdAt", "updatedAt"]
+    },
+    "NoteCategory": {
+      "title": "NoteCategory",
+      "description": "User-owned default or AI-generated note category.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID." },
+        "name": { "type": "string", "description": "Display label." },
+        "slug": { "type": "string", "description": "URL-safe slug." },
+        "emoji": { "type": "string", "description": "Category emoji badge." },
+        "colorHex": { "type": "string", "description": "Pastel hex color." },
+        "aiGenerated": { "type": "boolean", "description": "True if created by AI sorting." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "name", "slug", "emoji", "colorHex", "aiGenerated", "createdAt", "updatedAt"]
+    },
+    "NoteDocument": {
+      "title": "NoteDocument",
+      "description": "Collaborative note, checklist, image note, voice note, or folder collection.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Creator UID." },
+        "memberUids": { "type": "array", "description": "Bounded list of UIDs with read access." },
+        "editorUids": { "type": "array", "description": "Bounded list of UIDs with edit access." },
+        "viewerUids": { "type": "array", "description": "Bounded list of UIDs with view-only access." },
+        "collaboratorProfiles": { "type": "array", "description": "Denormalized public collaborator summaries." },
+        "parentCollectionId": { "type": "string", "description": "Optional parent collection note ID." },
+        "categoryId": { "type": "string", "description": "Optional category ID or slug." },
+        "title": { "type": "string", "description": "Note title." },
+        "noteType": { "type": "string", "enum": ["text", "checklist", "image", "collection", "voice"] },
+        "colorTheme": { "type": "string", "description": "Hex background theme color." },
+        "emojiBadge": { "type": "string", "description": "Optional emoji badge for collections." },
+        "coverImageRef": { "type": "string", "description": "Local URI or bundled drawable key." },
+        "aiSummary": { "type": "string", "description": "Optional AI-generated summary." },
+        "aiConfidence": { "type": "number", "description": "Optional confidence score 0..1." },
+        "favorite": { "type": "boolean", "description": "Favorite heart status." },
+        "important": { "type": "boolean", "description": "Important filter status." },
+        "pinned": { "type": "boolean", "description": "Pinned to top." },
+        "slidePagesEnabled": { "type": "boolean", "description": "Enable paginated slide mode." },
+        "pageCount": { "type": "integer", "description": "Number of slide pages." },
+        "blocks": { "type": "array", "description": "Structured content blocks." },
+        "checklistItems": { "type": "array", "description": "Interactive checklist entries." },
+        "strokes": { "type": "array", "description": "Freehand drawing stroke vectors." },
+        "shapes": { "type": "array", "description": "Overlay geometric shapes." },
+        "shareToken": { "type": "string", "description": "Last redeemed share token for rule checks." },
+        "deletedAt": { "type": "string", "format": "date-time", "description": "Soft-delete server timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["ownerId", "memberUids", "editorUids", "title", "noteType", "colorTheme", "favorite", "important", "pinned", "slidePagesEnabled", "createdAt", "updatedAt"]
+    },
+    "ShareInvite": {
+      "title": "ShareInvite",
+      "description": "Token-based invite link granting viewer or editor role to a note.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string", "description": "Target note document ID." },
+        "ownerId": { "type": "string", "description": "Note owner UID." },
+        "role": { "type": "string", "enum": ["viewer", "editor"] },
+        "noteTitle": { "type": "string", "description": "Display title for preview." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["noteId", "ownerId", "role", "noteTitle", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles isolated to the owner."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameEntry" },
+      "description": "Public username lookup table without PII."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/NoteCategory" },
+      "description": "User-specific categories."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NoteDocument" },
+      "description": "Personal and shared collaborative notes."
+    },
+    "/share_links/{token}": {
+      "schema": { "$ref": "#/entities/ShareInvite" },
+      "description": "Invite tokens for sharing notes."
+    }
+  }
+}

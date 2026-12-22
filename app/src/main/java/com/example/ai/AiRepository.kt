@@ -1,0 +1,282 @@
+package com.example.ai
+
+import android.util.Log
+import com.example.data.NoteCategory
+import com.example.data.NoteDocument
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val TAG = "MoonshipAI"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable", "overloaded", "high demand", "resource exhausted",
+    "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+)
+
+data class ResortAssignment(
+    val noteId: String,
+    val categoryName: String,
+    val emoji: String,
+    val summary: String,
+    val confidence: Double
+)
+
+data class VoiceAiAnalysis(
+    val title: String,
+    val summary: String,
+    val actionItems: List<String>,
+    val categoryName: String,
+    val emoji: String
+)
+
+class AiRepository {
+
+    private fun createTextModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = level }
+            }
+        )
+
+    private val primaryTextModel by lazy {
+        createTextModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+    }
+
+    private val fallbackTextModel by lazy {
+        createTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+    }
+
+    private val resortSchema = Schema.obj(
+        properties = mapOf(
+            "assignments" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "noteId" to Schema.string(description = "Exact ID of the note"),
+                        "categoryName" to Schema.string(description = "Short 1-2 word category name"),
+                        "emoji" to Schema.string(description = "Single matching emoji"),
+                        "summary" to Schema.string(description = "One-line summary"),
+                        "confidence" to Schema.double(description = "Confidence between 0.0 and 1.0")
+                    )
+                ),
+                description = "Categorization assignment for each note"
+            )
+        )
+    )
+
+    private fun resortConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = resortSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryResortModel by lazy {
+        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = resortConfig(ThinkingLevel.LOW))
+    }
+
+    private val fallbackResortModel by lazy {
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = resortConfig(ThinkingLevel.MINIMAL))
+    }
+
+    private val voiceSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string(description = "Short punchy note title, max 5 words"),
+            "summary" to Schema.string(description = "Concise 1-2 sentence summary"),
+            "actionItems" to Schema.array(
+                items = Schema.string(),
+                description = "Extracted to-do items if any"
+            ),
+            "categoryName" to Schema.string(description = "Suggested 1-2 word category"),
+            "emoji" to Schema.string(description = "Single emoji matching the topic")
+        )
+    )
+
+    private fun voiceConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = voiceSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryVoiceModel by lazy {
+        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = voiceConfig(ThinkingLevel.LOW))
+    }
+
+    private val fallbackVoiceModel by lazy {
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = voiceConfig(ThinkingLevel.MINIMAL))
+    }
+
+    private fun isTransientFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out; failing over to flash-lite", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientFailure(e)) throw e
+            Log.w(TAG, "Primary model transient error; failing over to flash-lite", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    suspend fun summarizeNote(title: String, bodyText: String): Result<String> = try {
+        val prompt = """
+            Summarize the following note cleanly in 2 concise sentences with key takeaways. Do not include markdown headers.
+            Title: $title
+            Content: ${bodyText.take(6000)}
+        """.trimIndent()
+        val text = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                chunk.text?.let { sb.append(it) }
+            }
+            sb.toString().trim()
+        }
+        if (text.isNotBlank()) Result.success(text)
+        else Result.failure(IllegalStateException("AI returned an empty summary."))
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "Summary timed out", e)
+        Result.failure(Exception("AI summarization timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Summary failed", e)
+        Result.failure(e)
+    }
+
+    suspend fun resortAllNotes(
+        notes: List<NoteDocument>,
+        categories: List<NoteCategory>
+    ): Result<List<ResortAssignment>> = try {
+        val active = notes.filter { !it.isTrashed() && it.noteType != "collection" }.take(30)
+        if (active.isEmpty()) return Result.success(emptyList())
+
+        val catList = categories.joinToString(", ") { "${it.name} (${it.emoji})" }
+        val noteDigest = active.joinToString("\n") { n ->
+            val snippet = buildString {
+                if (n.checklistItems.isNotEmpty()) append(n.checklistItems.joinToString("; ") { it.text })
+                if (n.blocks.isNotEmpty()) append(" " + n.blocks.joinToString(" ") { it.text.ifBlank { it.transcript } })
+            }.take(240).replace("\n", " ")
+            "ID=${n.id} | Title=${n.title} | Type=${n.noteType} | Text=$snippet"
+        }
+
+        val prompt = """
+            Organize these notes into clean, intuitive categories.
+            Prefer reusing existing categories when they fit well: [$catList].
+            Create concise new 1-2 word categories if needed.
+            Notes:
+            $noteDigest
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryResortModel, fallbackResortModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+
+        val root = JSONObject(rawJson)
+        val arr = root.getJSONArray("assignments")
+        val results = mutableListOf<ResortAssignment>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            results.add(
+                ResortAssignment(
+                    noteId = obj.getString("noteId"),
+                    categoryName = obj.getString("categoryName").take(32),
+                    emoji = obj.optString("emoji", "📝").take(8),
+                    summary = obj.optString("summary", "").take(200),
+                    confidence = obj.optDouble("confidence", 0.85).coerceIn(0.0, 1.0)
+                )
+            )
+        }
+        Result.success(results)
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "AI re-sort timed out", e)
+        Result.failure(Exception("AI re-sort timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "AI re-sort failed", e)
+        Result.failure(e)
+    }
+
+    suspend fun analyzeVoiceTranscript(transcript: String): Result<VoiceAiAnalysis> = try {
+        require(transcript.isNotBlank()) { "Transcript is empty" }
+        val prompt = """
+            Analyze this live voice note transcript. Generate a short title, a clear summary,
+            extract any actionable to-do items, and suggest a category with one emoji.
+            Transcript: ${transcript.take(6000)}
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryVoiceModel, fallbackVoiceModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+        val obj = JSONObject(rawJson)
+        val actionsArr = obj.optJSONArray("actionItems")
+        val actions = mutableListOf<String>()
+        if (actionsArr != null) {
+            for (i in 0 until actionsArr.length()) {
+                val item = actionsArr.optString(i).trim()
+                if (item.isNotEmpty()) actions.add(item)
+            }
+        }
+        Result.success(
+            VoiceAiAnalysis(
+                title = obj.optString("title", "Voice Note").take(60),
+                summary = obj.optString("summary", transcript.take(180)).take(500),
+                actionItems = actions,
+                categoryName = obj.optString("categoryName", "Voice").take(32),
+                emoji = obj.optString("emoji", "🎙️").take(8)
+            )
+        )
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "Voice AI timed out", e)
+        Result.failure(Exception("Voice AI analysis timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Voice AI failed", e)
+        Result.failure(e)
+    }
+}
