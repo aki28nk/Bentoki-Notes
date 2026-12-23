@@ -87,8 +87,8 @@ import com.example.data.UserProfile
 import com.example.ui.DeletedToastItem
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.CircleIconActionButton
-import com.example.ui.components.FrostedGlassContainer
 import com.example.ui.components.GradientStatusBarScrim
+import com.example.ui.components.InnovativeFloatingDock
 import com.example.ui.components.MiniTrashUndoBar
 import com.example.ui.components.ThanosSnapOverlay
 import com.example.ui.theme.CoralTerracotta
@@ -621,63 +621,23 @@ fun DashboardScreen(
             }
         }
 
-        // Floating Bottom Glassmorphic Action Dock (+ and Mic) matching reference
-        FrostedGlassContainer(
+        // Innovative Floating Liquid Glass Dock (Luminous Create Orb + Living Voice AI Orb)
+        InnovativeFloatingDock(
+            isDark = isDark,
+            showCreatePicker = showCreatePicker,
+            onCreateClick = {
+                haptics.toggle()
+                showCreatePicker = !showCreatePicker
+            },
+            onVoiceClick = {
+                haptics.toggle()
+                onOpenVoiceRecorder()
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp),
-            shape = CircleShape,
-            tintColor = if (isDark) Color(0x9E26262E) else Color(0xCCFFFFFF),
-            borderColor = if (isDark) Color(0x58FFFFFF) else Color(0x30000000),
-            borderWidth = 1.2.dp,
-            elevation = 16.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black)
-                        .testTag("fab_create_note")
-                        .clickable {
-                            haptics.toggle()
-                            showCreatePicker = !showCreatePicker
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (showCreatePicker) Icons.Rounded.Close else Icons.Rounded.Add,
-                        contentDescription = "Create note",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x55484852))
-                        .testTag("fab_voice_note")
-                        .clickable {
-                            haptics.toggle()
-                            onOpenVoiceRecorder()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Voice AI note",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-        }
+                .padding(bottom = 20.dp)
+        )
 
         // Left-to-Right Swipe Drawer: AI-App-Style Notes List Sidebar (#52)
         AnimatedVisibility(

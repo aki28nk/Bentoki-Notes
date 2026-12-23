@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Mic
@@ -223,9 +225,23 @@ fun VoiceRecorderSheet(
         }
     }
 
+    val closeSafely = {
+        try {
+            recognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        isRecording = false
+        onDismiss()
+    }
+
+    BackHandler {
+        haptics.tap()
+        closeSafely()
+    }
+
     // Strictly clean Material 3 surface (no Liquid Glass inside Voice Recorder)
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeSafely,
         sheetState = sheetState,
         containerColor = Color(0xFF141418),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -237,7 +253,28 @@ fun VoiceRecorderSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Voice AI Studio", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            // Top bar with explicit Back button so user can always return cleanly
+            Box(modifier = Modifier.fillMaxWidth()) {
+                CircleIconActionButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = closeSafely,
+                    containerColor = Color(0xFF23232A),
+                    iconColor = Color.White,
+                    borderColor = Color(0x28FFFFFF),
+                    visualSize = 40.dp,
+                    iconSize = 20.dp,
+                    useGlass = false,
+                    testTag = "voice_back_button",
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+                Text(
+                    "Voice AI Studio",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
             Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9C9CA8))
 
             // Realistic dual-mirrored 52-band studio waveform equalizer with peak-hold dots

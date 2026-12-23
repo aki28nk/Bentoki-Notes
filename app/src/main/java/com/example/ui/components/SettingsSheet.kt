@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
@@ -125,6 +127,11 @@ fun SettingsSheet(
         }
     }
 
+    BackHandler {
+        haptics.tap()
+        onDismiss()
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -138,7 +145,25 @@ fun SettingsSheet(
                 .padding(horizontal = 22.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Settings & Profile", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircleIconActionButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onDismiss,
+                    containerColor = Color(0xFF23232A),
+                    iconColor = Color.White,
+                    borderColor = Color(0x28FFFFFF),
+                    visualSize = 40.dp,
+                    iconSize = 20.dp,
+                    useGlass = false,
+                    testTag = "settings_back_button"
+                )
+                Text("Settings & Profile", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            }
 
             if (isGuest) {
                 Surface(
