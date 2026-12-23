@@ -37,6 +37,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -251,28 +252,32 @@ fun ImageSlideBlockCard(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xBB141418),
-                        modifier = Modifier.clickable { onCropRequest(ref) }
+                        color = Color(0xCC141418),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onCropRequest(ref) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(Icons.Rounded.Crop, contentDescription = "Crop", tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text("Crop", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                            Icon(Icons.Rounded.Crop, contentDescription = "Crop and rotate", tint = Color.White, modifier = Modifier.size(14.dp))
+                            Text("Crop / Rotate", color = Color.White, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xBB141418),
-                        modifier = Modifier.clickable(onClick = onDelete)
+                        color = Color(0xCC141418),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onDelete)
                     ) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete image",
                             tint = CoralTerracotta,
-                            modifier = Modifier.padding(6.dp).size(16.dp)
+                            modifier = Modifier.padding(7.dp).size(16.dp)
                         )
                     }
                 }

@@ -85,15 +85,15 @@ fun AuthScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF1D1D24),
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF0D0C12),
                         border = BorderStroke(1.dp, Color(0x28FFFFFF)),
-                        modifier = Modifier.size(84.dp)
+                        modifier = Modifier.size(88.dp)
                     ) {
                         Image(
-                            painter = painterResource(R.drawable.ic_launcher_moonship),
+                            painter = painterResource(R.drawable.ic_bentoki_scratch_1798028715692),
                             contentDescription = "Bentoki Notes logo",
-                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp))
                         )
                     }
                     Spacer(modifier = Modifier.height(18.dp))

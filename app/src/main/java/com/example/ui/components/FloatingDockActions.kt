@@ -94,12 +94,12 @@ fun InnovativeFloatingDock(
         label = "voice_press_scale"
     )
 
-    // Simple, clean frosted glass capsule (zero heavy 3D glare)
+    // Simple, clean frosted glass capsule driven by user's White (default) / Grey / Black setting
     FrostedGlassContainer(
         modifier = modifier,
         shape = CircleShape,
-        tintColor = if (isDark) Color(0xCCFFFFFF) else Color(0xE0FFFFFF),
-        borderColor = if (isDark) Color(0x8AFFFFFF) else Color(0x33000000),
+        tintColor = if (isDark) Color(0xFFEBEBF0) else Color(0xFFEBEBF0),
+        borderColor = if (isDark) Color(0x88FFFFFF) else Color(0x33000000),
         borderWidth = 1.dp
     ) {
         Row(

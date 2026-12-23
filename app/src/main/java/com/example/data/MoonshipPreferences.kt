@@ -23,7 +23,8 @@ data class AppPreferences(
     val glassEnabled: Boolean = true,
     val glassTransparency: Float = 0.55f,
     val glassBlur: Float = 14f,
-    val glassBorderGlow: Float = 0.65f
+    val glassBorderGlow: Float = 0.65f,
+    val glassColorMode: String = "white"
 )
 
 class MoonshipPreferences(private val context: Context) {
@@ -39,6 +40,7 @@ class MoonshipPreferences(private val context: Context) {
         val GLASS_TRANSPARENCY = floatPreferencesKey("glass_transparency")
         val GLASS_BLUR = floatPreferencesKey("glass_blur")
         val GLASS_BORDER_GLOW = floatPreferencesKey("glass_border_glow")
+        val GLASS_COLOR_MODE = stringPreferencesKey("glass_color_mode_v2")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.moonshipDataStore.data.map { prefs ->
@@ -53,7 +55,8 @@ class MoonshipPreferences(private val context: Context) {
             glassEnabled = prefs[Keys.GLASS_ENABLED] ?: true,
             glassTransparency = prefs[Keys.GLASS_TRANSPARENCY] ?: 0.55f,
             glassBlur = prefs[Keys.GLASS_BLUR] ?: 14f,
-            glassBorderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: 0.65f
+            glassBorderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: 0.65f,
+            glassColorMode = prefs[Keys.GLASS_COLOR_MODE] ?: "white"
         )
     }
 
@@ -107,12 +110,18 @@ class MoonshipPreferences(private val context: Context) {
         context.moonshipDataStore.edit { it[Keys.GLASS_BORDER_GLOW] = value.coerceIn(0f, 1f) }
     }
 
+    suspend fun setGlassColorMode(mode: String) {
+        val safe = if (mode in setOf("grey", "white", "black")) mode else "white"
+        context.moonshipDataStore.edit { it[Keys.GLASS_COLOR_MODE] = safe }
+    }
+
     suspend fun resetGlassSettings() {
         context.moonshipDataStore.edit {
             it[Keys.GLASS_ENABLED] = true
             it[Keys.GLASS_TRANSPARENCY] = 0.55f
             it[Keys.GLASS_BLUR] = 14f
             it[Keys.GLASS_BORDER_GLOW] = 0.65f
+            it[Keys.GLASS_COLOR_MODE] = "white"
         }
     }
 }

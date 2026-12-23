@@ -61,10 +61,20 @@ object ImageStorageHelper {
         leftFrac: Float,
         topFrac: Float,
         rightFrac: Float,
-        bottomFrac: Float
+        bottomFrac: Float,
+        rotationDegrees: Float = 0f
     ): String? = withContext(Dispatchers.IO) {
         try {
-            val srcBmp = loadBitmap(context, sourceRef) ?: return@withContext null
+            val loaded = loadBitmap(context, sourceRef) ?: return@withContext null
+            val normDeg = ((rotationDegrees % 360f) + 360f) % 360f
+            val srcBmp = if (normDeg > 0.5f && normDeg < 359.5f) {
+                val matrix = android.graphics.Matrix().apply { postRotate(normDeg) }
+                val rotated = Bitmap.createBitmap(loaded, 0, 0, loaded.width, loaded.height, matrix, true)
+                if (rotated != loaded) loaded.recycle()
+                rotated
+            } else {
+                loaded
+            }
             val w = srcBmp.width
             val h = srcBmp.height
             val x = (leftFrac.coerceIn(0f, 0.95f) * w).toInt()

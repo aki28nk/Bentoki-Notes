@@ -83,6 +83,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -211,6 +213,8 @@ fun NoteEditorScreen(
     var activeBold by remember { mutableStateOf(false) }
     var activeItalic by remember { mutableStateOf(false) }
     var activeAlign by remember { mutableStateOf("left") }
+    var showFontSizePopup by remember { mutableStateOf(false) }
+    var sizeSliderDraft by remember { mutableFloatStateOf(16f) }
 
     // Auto-draft save debounce (only triggers after edits!)
     var dirtyCount by remember { mutableStateOf(0) }
@@ -241,6 +245,7 @@ fun NoteEditorScreen(
             showSizeSlider = false
             showShapePicker = false
             showRuler = false
+            showFontSizePopup = false
         } else {
             onSave(draft, false)
             onBack()
@@ -944,6 +949,78 @@ fun NoteEditorScreen(
                     )
                 }
 
+                AnimatedVisibility(visible = bottomMode == EditorBottomMode.FORMAT && showFontSizePopup) {
+                    // Horizontal size scrollbar popup that automatically hides when finished adjusting
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF1D1D24),
+                        border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("editor_font_size_popup")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Text Size",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color(0xFFB5B5C0)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "${sizeSliderDraft.toInt()} pt",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = SolarYellow
+                                    )
+                                    IosPillButton(
+                                        text = "Done",
+                                        onClick = { showFontSizePopup = false },
+                                        containerColor = Color.White,
+                                        contentColor = Color(0xFF141416),
+                                        testTag = "editor_font_size_done"
+                                    )
+                                }
+                            }
+                            Slider(
+                                value = sizeSliderDraft,
+                                onValueChange = { v ->
+                                    sizeSliderDraft = v
+                                    val sz = v.toInt().coerceIn(12, 40)
+                                    if (sz != activeFontSize) {
+                                        activeFontSize = sz
+                                        mutate { n ->
+                                            n.copy(blocks = n.blocks.map { if (it.type == "paragraph" || it.type == "quote") it.copy(fontSize = sz) else it })
+                                        }
+                                    }
+                                },
+                                onValueChangeFinished = {
+                                    haptics.tick()
+                                    showFontSizePopup = false
+                                },
+                                valueRange = 12f..40f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = SolarYellow,
+                                    inactiveTrackColor = Color(0xFF3A3A44)
+                                ),
+                                modifier = Modifier.fillMaxWidth().testTag("editor_font_size_slider")
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -957,13 +1034,13 @@ fun NoteEditorScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     // Inline Insert toggle (no extra modal popup!)
                                     CircleIconActionButton(
@@ -977,6 +1054,35 @@ fun NoteEditorScreen(
                                         iconSize = 22.dp,
                                         iconAnimStyle = IconAnimStyle.ROTATE,
                                         testTag = "editor_insert_plus"
+                                    )
+                                    // Direct Text Input block button
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.Title,
+                                        contentDescription = "Add text input",
+                                        onClick = {
+                                            haptics.tap()
+                                            mutate { n ->
+                                                n.copy(
+                                                    blocks = n.blocks + NoteBlock(
+                                                        type = "paragraph",
+                                                        text = "",
+                                                        fontStyle = activeFontStyle,
+                                                        fontSize = activeFontSize,
+                                                        bold = activeBold,
+                                                        italic = activeItalic,
+                                                        align = activeAlign,
+                                                        pageIndex = pagerState.currentPage
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        containerColor = Color(0xFF26262C),
+                                        iconColor = Color.White,
+                                        borderColor = Color.Transparent,
+                                        visualSize = 42.dp,
+                                        iconSize = 20.dp,
+                                        iconAnimStyle = IconAnimStyle.BOUNCE,
+                                        testTag = "editor_add_text_button"
                                     )
                                     // Camera / Photo Picker
                                     CircleIconActionButton(
@@ -1218,30 +1324,58 @@ fun NoteEditorScreen(
                                         .weight(1f)
                                         .horizontalScroll(rememberScrollState()),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    // Font family selector chips (Sans / Serif / Mono)
+                                    listOf(
+                                        "sans" to "Sans",
+                                        "serif" to "Serif",
+                                        "mono" to "Mono"
+                                    ).forEach { (key, label) ->
+                                        val selected = activeFontStyle == key
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (selected) Color.White else Color(0xFF26262C))
+                                                .clickable {
+                                                    haptics.tick()
+                                                    activeFontStyle = key
+                                                    mutate { n -> n.copy(blocks = n.blocks.map { it.copy(fontStyle = key) }) }
+                                                }
+                                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                                                .testTag("editor_font_$key")
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                color = if (selected) Color(0xFF141416) else Color.White,
+                                                fontFamily = editorFontFamily(key),
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    // Size pill button -> pops up horizontal scrollbar/slider and hides when done
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(Color(0xFF26262C))
+                                            .background(if (showFontSizePopup) SolarYellow else Color(0xFF26262C))
                                             .clickable {
-                                                haptics.tick()
-                                                activeFontStyle = when (activeFontStyle) {
-                                                    "sans" -> "serif"
-                                                    "serif" -> "mono"
-                                                    else -> "sans"
-                                                }
-                                                mutate { n -> n.copy(blocks = n.blocks.map { it.copy(fontStyle = activeFontStyle) }) }
+                                                haptics.tap()
+                                                sizeSliderDraft = activeFontSize.toFloat()
+                                                showFontSizePopup = !showFontSizePopup
                                             }
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .padding(horizontal = 13.dp, vertical = 8.dp)
+                                            .testTag("editor_font_size_toggle")
                                     ) {
                                         Text(
-                                            text = when (activeFontStyle) { "serif" -> "Aa*"; "mono" -> "Aa_"; else -> "Aa" },
-                                            color = Color.White,
-                                            fontFamily = editorFontFamily(activeFontStyle),
-                                            style = MaterialTheme.typography.titleMedium
+                                            text = "${activeFontSize}pt",
+                                            color = if (showFontSizePopup) Color(0xFF141416) else SolarYellow,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                         )
                                     }
+
                                     AnimatedIconButton(
                                         icon = Icons.Rounded.FormatBold,
                                         contentDescription = "Bold",
@@ -1304,32 +1438,13 @@ fun NoteEditorScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF26262C))
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        listOf(14, 16, 18, 22).forEach { sz ->
-                                            Text(
-                                                text = "$sz",
-                                                color = if (activeFontSize == sz) SolarYellow else Color(0xFF7B7B85),
-                                                fontSize = if (activeFontSize == sz) 16.sp else 13.sp,
-                                                fontWeight = if (activeFontSize == sz) FontWeight.Bold else FontWeight.Normal,
-                                                modifier = Modifier.clickable {
-                                                    haptics.tick()
-                                                    activeFontSize = sz
-                                                    mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(fontSize = sz) else it }) }
-                                                }
-                                            )
-                                        }
-                                    }
                                 }
                                 IosPillButton(
                                     text = "Done",
-                                    onClick = { bottomMode = EditorBottomMode.TOOLS },
+                                    onClick = {
+                                        showFontSizePopup = false
+                                        bottomMode = EditorBottomMode.TOOLS
+                                    },
                                     containerColor = Color.White,
                                     contentColor = Color(0xFF141416),
                                     testTag = "editor_format_done"

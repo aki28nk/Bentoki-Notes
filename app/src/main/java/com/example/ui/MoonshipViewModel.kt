@@ -184,6 +184,7 @@ class MoonshipViewModel(
     fun setGlassTransparency(value: Float) = viewModelScope.launch { preferences.setGlassTransparency(value) }
     fun setGlassBlur(value: Float) = viewModelScope.launch { preferences.setGlassBlur(value) }
     fun setGlassBorderGlow(value: Float) = viewModelScope.launch { preferences.setGlassBorderGlow(value) }
+    fun setGlassColorMode(mode: String) = viewModelScope.launch { preferences.setGlassColorMode(mode) }
     fun resetGlassSettings() = viewModelScope.launch { preferences.resetGlassSettings() }
     fun markIntroSeen() = viewModelScope.launch { preferences.setIntroSeen(true) }
 

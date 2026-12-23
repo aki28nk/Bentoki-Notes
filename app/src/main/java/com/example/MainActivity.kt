@@ -128,12 +128,13 @@ private fun MoonshipAppRoot() {
         }
     }
 
-    val glassConfig = remember(prefs.glassEnabled, prefs.glassTransparency, prefs.glassBlur, prefs.glassBorderGlow) {
+    val glassConfig = remember(prefs.glassEnabled, prefs.glassTransparency, prefs.glassBlur, prefs.glassBorderGlow, prefs.glassColorMode) {
         LiquidGlassConfig(
             enabled = prefs.glassEnabled,
             transparency = prefs.glassTransparency,
             blurDp = prefs.glassBlur,
-            borderGlow = prefs.glassBorderGlow
+            borderGlow = prefs.glassBorderGlow,
+            colorMode = prefs.glassColorMode
         )
     }
 
@@ -427,6 +428,7 @@ private fun AuthenticatedMoonshipApp(
             onGlassTransparencyChange = viewModel::setGlassTransparency,
             onGlassBlurChange = viewModel::setGlassBlur,
             onGlassBorderGlowChange = viewModel::setGlassBorderGlow,
+            onGlassColorModeChange = viewModel::setGlassColorMode,
             onResetGlassSettings = viewModel::resetGlassSettings,
             onRestoreNote = viewModel::restoreFromTrash,
             onDeleteForever = viewModel::deleteForever,

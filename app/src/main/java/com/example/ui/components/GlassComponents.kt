@@ -59,8 +59,26 @@ data class LiquidGlassConfig(
     val enabled: Boolean = true,
     val transparency: Float = 0.55f,
     val blurDp: Float = 14f,
-    val borderGlow: Float = 0.65f
-)
+    val borderGlow: Float = 0.65f,
+    val colorMode: String = "white" // "white", "grey", or "black"
+) {
+    fun resolveTint(defaultTint: Color): Color = when (colorMode) {
+        "white" -> Color(0xFFEBEBF0)
+        "black" -> Color(0xFF0A0A0D)
+        else -> Color(0xFF282830) // sleek frosted grey
+    }
+
+    fun resolveBorder(): Color = when (colorMode) {
+        "white" -> Color(0x88FFFFFF)
+        "black" -> Color(0x38FFFFFF)
+        else -> Color(0x47FFFFFF)
+    }
+
+    fun resolveForeground(defaultFg: Color): Color = when (colorMode) {
+        "white" -> Color(0xFF141418)
+        else -> if (defaultFg == Color(0xFF141418)) Color.White else defaultFg
+    }
+}
 
 val LocalGlassConfig = compositionLocalOf { LiquidGlassConfig() }
 
@@ -104,20 +122,23 @@ fun FrostedGlassContainer(
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalGlassConfig.current
+    val resolvedTint = glass.resolveTint(tintColor)
+    val resolvedBorder = glass.resolveBorder()
+
     if (!glass.enabled) {
         Surface(
             modifier = modifier,
             shape = shape,
-            color = tintColor.copy(alpha = 0.95f),
-            border = BorderStroke(borderWidth, borderColor.copy(alpha = 0.25f))
+            color = resolvedTint.copy(alpha = 0.96f),
+            border = BorderStroke(borderWidth, resolvedBorder.copy(alpha = 0.28f))
         ) {
             Box(content = content)
         }
         return
     }
 
-    val effectiveAlpha = (1f - glass.transparency * 0.62f).coerceIn(0.22f, 0.90f)
-    val rimAlpha = (borderColor.alpha * (0.4f + glass.borderGlow * 0.85f)).coerceIn(0.08f, 0.60f)
+    val effectiveAlpha = (1f - glass.transparency * 0.62f).coerceIn(0.22f, 0.92f)
+    val rimAlpha = (resolvedBorder.alpha * (0.4f + glass.borderGlow * 0.85f)).coerceIn(0.08f, 0.68f)
     val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && glass.blurDp > 0.5f) {
         Modifier.blur((glass.blurDp * 0.35f).dp)
     } else {
@@ -132,11 +153,11 @@ fun FrostedGlassContainer(
             modifier = Modifier
                 .matchParentSize()
                 .then(blurModifier)
-                .background(tintColor.copy(alpha = effectiveAlpha))
+                .background(resolvedTint.copy(alpha = effectiveAlpha))
         )
         Box(
             modifier = Modifier.border(
-                BorderStroke(borderWidth, borderColor.copy(alpha = rimAlpha)),
+                BorderStroke(borderWidth, resolvedBorder.copy(alpha = rimAlpha)),
                 shape
             ),
             content = content
@@ -177,9 +198,13 @@ fun CircleIconActionButton(
     )
 
     val applyGlass = useGlass && glass.enabled
-    val effAlpha = if (applyGlass) (1f - glass.transparency * 0.58f).coerceIn(0.24f, 0.86f) else containerColor.alpha
-    val bgColor = if (applyGlass) containerColor.copy(alpha = effAlpha) else containerColor
-    val effBorderAlpha = if (applyGlass) (borderColor.alpha * (0.4f + glass.borderGlow * 0.8f)).coerceIn(0.1f, 0.55f) else borderColor.alpha.coerceAtMost(0.28f)
+    val effAlpha = if (applyGlass) (1f - glass.transparency * 0.58f).coerceIn(0.24f, 0.88f) else containerColor.alpha
+    val bgColor = if (applyGlass) glass.resolveTint(containerColor).copy(alpha = effAlpha) else containerColor
+    val baseBorder = if (applyGlass) glass.resolveBorder() else borderColor
+    val effBorderAlpha = if (applyGlass) (baseBorder.alpha * (0.4f + glass.borderGlow * 0.8f)).coerceIn(0.1f, 0.62f) else borderColor.alpha.coerceAtMost(0.28f)
+    val resolvedIconColor = if (applyGlass) {
+        if (glass.colorMode == "white") Color(0xFF141418) else iconColor
+    } else iconColor
 
     Box(
         modifier = modifier
@@ -191,7 +216,7 @@ fun CircleIconActionButton(
             .size(visualSize)
             .clip(CircleShape)
             .background(bgColor)
-            .border(BorderStroke(1.dp, borderColor.copy(alpha = effBorderAlpha)), CircleShape)
+            .border(BorderStroke(1.dp, baseBorder.copy(alpha = effBorderAlpha)), CircleShape)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(
                 interactionSource = interactionSource,
@@ -210,7 +235,7 @@ fun CircleIconActionButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = iconColor,
+            tint = resolvedIconColor,
             modifier = Modifier
                 .size(iconSize)
                 .graphicsLayer {

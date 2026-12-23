@@ -127,11 +127,19 @@ fun MatrixIntroScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 24.dp, vertical = 18.dp)
                 ) {
-                    // Bold app name prominently inside the starting Matrix rain
+                    // Bold app logo & name prominently inside the starting Matrix rain
                     Column(
                         modifier = Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_bentoki_scratch_1798028715692),
+                            contentDescription = "Bentoki Notes Logo",
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
                         Text(
                             text = "BENTOKI",
                             color = Color.White.copy(alpha = titleAlpha.value),
@@ -182,11 +190,11 @@ fun MatrixIntroScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.ic_launcher_moonship),
+                                painter = painterResource(R.drawable.ic_bentoki_scratch_1798028715692),
                                 contentDescription = "Bentoki Notes Logo",
                                 modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(CircleShape)
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(24.dp))
                             )
                             Spacer(modifier = Modifier.height(24.dp))
                             Box(contentAlignment = Alignment.Center) {

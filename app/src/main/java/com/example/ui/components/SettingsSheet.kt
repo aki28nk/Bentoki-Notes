@@ -94,6 +94,7 @@ fun SettingsSheet(
     onGlassTransparencyChange: (Float) -> Unit = {},
     onGlassBlurChange: (Float) -> Unit = {},
     onGlassBorderGlowChange: (Float) -> Unit = {},
+    onGlassColorModeChange: (String) -> Unit = {},
     onResetGlassSettings: () -> Unit = {},
     onRestoreNote: (String) -> Unit,
     onDeleteForever: (String) -> Unit,
@@ -137,15 +138,12 @@ fun SettingsSheet(
         containerColor = Color(0xFF141418),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Pinned top header so the Back button stays visible at all times while scrolling
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -164,6 +162,14 @@ fun SettingsSheet(
                 )
                 Text("Settings & Profile", style = MaterialTheme.typography.headlineMedium, color = Color.White)
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
 
             if (isGuest) {
                 Surface(
@@ -383,26 +389,79 @@ fun SettingsSheet(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
+                        val previewFg = if (preferences.glassColorMode == "white") Color(0xFF141418) else Color.White
                         FrostedGlassContainer(
                             shape = CircleShape,
-                            tintColor = Color(0x9E202028),
-                            borderColor = Color(0x66FFFFFF),
-                            borderWidth = 1.2.dp,
-                            elevation = 10.dp
+                            tintColor = Color(0xFF282830),
+                            borderColor = Color(0x47FFFFFF),
+                            borderWidth = 1.dp
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Icon(Icons.Rounded.Group, contentDescription = null, tint = SolarYellow, modifier = Modifier.size(18.dp))
-                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Text("Live Preview", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium))
+                                Icon(Icons.Rounded.Group, contentDescription = null, tint = if (preferences.glassColorMode == "white") Color(0xFF141418) else SolarYellow, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = previewFg, modifier = Modifier.size(18.dp))
+                                Text("Live Preview", color = previewFg, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium))
                             }
                         }
                     }
 
                     if (preferences.glassEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Glass Color", color = WarmCream, style = MaterialTheme.typography.labelLarge)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val options = listOf(
+                                    Triple("grey", "Grey", Color(0xFF3A3A44)),
+                                    Triple("white", "White", Color(0xFFEBEBF0)),
+                                    Triple("black", "Black", Color(0xFF0E0E12))
+                                )
+                                options.forEach { (mode, label, swatch) ->
+                                    val selected = preferences.glassColorMode == mode
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            onGlassColorModeChange(mode)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_glass_color_$mode"),
+                                        shape = CircleShape,
+                                        color = if (selected) Color(0xFF2D2D36) else Color(0xFF17171D),
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) Color.White else Color(0x28FFFFFF)
+                                        )
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatch)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                ),
+                                                color = if (selected) Color.White else Color(0xFF9C9CA8)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Transparency", color = WarmCream, style = MaterialTheme.typography.labelLarge)
@@ -594,6 +653,7 @@ fun SettingsSheet(
                 Text(if (isGuest) "Exit Guest Mode" else "Sign Out")
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
         }
     }
 }
