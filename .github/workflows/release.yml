@@ -2,6 +2,9 @@ name: Build & Release APK
 
 on:
   push:
+    branches:
+      - "main"
+      - "master"
     tags:
       - "v*"
   workflow_dispatch:
@@ -17,7 +20,7 @@ permissions:
 
 jobs:
   release:
-    name: Build Bentoki Notes & Publish Release
+    name: Build Bentoki Notes APK
     runs-on: ubuntu-latest
 
     steps:
@@ -41,23 +44,29 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      - name: Resolve release tag
+      - name: Resolve artifact label & release tag
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="$INPUT_TAG"
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+            echo "label=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+          elif [[ "$REF" == refs/tags/* ]]; then
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "label=$REF_NAME" >> "$GITHUB_OUTPUT"
           else
-            TAG="$REF_NAME"
+            SHORT_SHA="${SHA::7}"
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "label=${REF_NAME}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           fi
-          if [ -z "$TAG" ]; then
-            echo "Release tag cannot be empty." >&2
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build release or debug APK
         id: build
@@ -65,7 +74,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          ARTIFACT_LABEL: ${{ steps.meta.outputs.label }}
         run: |
           mkdir -p release-assets
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -73,35 +82,41 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
             ./gradlew :app:assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/*.apk "release-assets/BentokiNotes-${RELEASE_TAG}-release.apk"
+            cp app/build/outputs/apk/release/*.apk "release-assets/BentokiNotes-${ARTIFACT_LABEL}-release.apk"
             rm -f my-upload-key.jks
             echo "build_type=release" >> "$GITHUB_OUTPUT"
           else
             echo "Release signing secrets not configured; building debug-signed APK..."
             if [ ! -f debug.keystore ]; then
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+              if [ -f debug.keystore.base64 ]; then
+                echo "Restoring debug.keystore from debug.keystore.base64..."
+                tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+              else
+                keytool -genkeypair -v \
+                  -keystore debug.keystore \
+                  -storepass android \
+                  -alias androiddebugkey \
+                  -keypass android \
+                  -keyalg RSA \
+                  -keysize 2048 \
+                  -validity 10000 \
+                  -dname "CN=Android Debug,O=Android,C=US"
+              fi
             fi
             ./gradlew :app:assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/*.apk "release-assets/BentokiNotes-${RELEASE_TAG}-debug.apk"
+            cp app/build/outputs/apk/debug/*.apk "release-assets/BentokiNotes-${ARTIFACT_LABEL}-debug.apk"
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bentoki-notes-${{ steps.meta.outputs.tag }}-${{ steps.build.outputs.build_type }}
+          name: bentoki-notes-${{ steps.meta.outputs.label }}-${{ steps.build.outputs.build_type }}
           path: release-assets/*.apk
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        if: steps.meta.outputs.is_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
