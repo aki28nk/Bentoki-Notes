@@ -109,7 +109,7 @@ jobs:
             echo "Decoding upload keystore from GitHub Secrets..."
             tr -d '\r\n ' <<< "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
-            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+            ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --console=plain --stacktrace
             cp app/build/outputs/apk/release/*.apk "release-assets/BentokiNotes-${ARTIFACT_LABEL}-release.apk"
             rm -f my-upload-key.jks
             echo "build_type=release" >> "$GITHUB_OUTPUT"
@@ -131,7 +131,7 @@ jobs:
                   -dname "CN=Android Debug,O=Android,C=US"
               fi
             fi
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --console=plain --stacktrace
             cp app/build/outputs/apk/debug/*.apk "release-assets/BentokiNotes-${ARTIFACT_LABEL}-debug.apk"
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
           fi
