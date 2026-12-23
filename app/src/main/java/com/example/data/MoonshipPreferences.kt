@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -18,18 +19,26 @@ data class AppPreferences(
     val draftNoteJson: String = "",
     val draftNoteId: String = "",
     val lastSyncedLabel: String = "Just now",
-    val guestMode: Boolean = false
+    val guestMode: Boolean = false,
+    val glassEnabled: Boolean = true,
+    val glassTransparency: Float = 0.55f,
+    val glassBlur: Float = 14f,
+    val glassBorderGlow: Float = 0.65f
 )
 
 class MoonshipPreferences(private val context: Context) {
     private object Keys {
-        val INTRO_SEEN = booleanPreferencesKey("intro_seen_v2")
+        val INTRO_SEEN = booleanPreferencesKey("intro_seen_v4")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val GRID_VIEW = booleanPreferencesKey("grid_view")
         val DRAFT_NOTE_JSON = stringPreferencesKey("draft_note_json")
         val DRAFT_NOTE_ID = stringPreferencesKey("draft_note_id")
         val GUEST_MODE = booleanPreferencesKey("guest_mode")
+        val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+        val GLASS_TRANSPARENCY = floatPreferencesKey("glass_transparency")
+        val GLASS_BLUR = floatPreferencesKey("glass_blur")
+        val GLASS_BORDER_GLOW = floatPreferencesKey("glass_border_glow")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.moonshipDataStore.data.map { prefs ->
@@ -40,7 +49,11 @@ class MoonshipPreferences(private val context: Context) {
             gridView = prefs[Keys.GRID_VIEW] ?: true,
             draftNoteJson = prefs[Keys.DRAFT_NOTE_JSON] ?: "",
             draftNoteId = prefs[Keys.DRAFT_NOTE_ID] ?: "",
-            guestMode = prefs[Keys.GUEST_MODE] ?: false
+            guestMode = prefs[Keys.GUEST_MODE] ?: false,
+            glassEnabled = prefs[Keys.GLASS_ENABLED] ?: true,
+            glassTransparency = prefs[Keys.GLASS_TRANSPARENCY] ?: 0.55f,
+            glassBlur = prefs[Keys.GLASS_BLUR] ?: 14f,
+            glassBorderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: 0.65f
         )
     }
 
@@ -76,5 +89,30 @@ class MoonshipPreferences(private val context: Context) {
 
     suspend fun setGuestMode(enabled: Boolean) {
         context.moonshipDataStore.edit { it[Keys.GUEST_MODE] = enabled }
+    }
+
+    suspend fun setGlassEnabled(enabled: Boolean) {
+        context.moonshipDataStore.edit { it[Keys.GLASS_ENABLED] = enabled }
+    }
+
+    suspend fun setGlassTransparency(value: Float) {
+        context.moonshipDataStore.edit { it[Keys.GLASS_TRANSPARENCY] = value.coerceIn(0.15f, 0.95f) }
+    }
+
+    suspend fun setGlassBlur(value: Float) {
+        context.moonshipDataStore.edit { it[Keys.GLASS_BLUR] = value.coerceIn(0f, 28f) }
+    }
+
+    suspend fun setGlassBorderGlow(value: Float) {
+        context.moonshipDataStore.edit { it[Keys.GLASS_BORDER_GLOW] = value.coerceIn(0f, 1f) }
+    }
+
+    suspend fun resetGlassSettings() {
+        context.moonshipDataStore.edit {
+            it[Keys.GLASS_ENABLED] = true
+            it[Keys.GLASS_TRANSPARENCY] = 0.55f
+            it[Keys.GLASS_BLUR] = 14f
+            it[Keys.GLASS_BORDER_GLOW] = 0.65f
+        }
     }
 }

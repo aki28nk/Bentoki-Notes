@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,14 +42,14 @@ fun BrushSizeSlider3D(
     val glassTint = if (isDark) pageColor.copy(alpha = 0.86f) else pageColor.copy(alpha = 0.84f)
     val border = ink.copy(alpha = 0.22f)
 
-    FrostedGlassContainer(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp),
         shape = RoundedCornerShape(999.dp),
-        tintColor = glassTint,
-        borderColor = border,
-        borderWidth = 1.2.dp
+        color = glassTint.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, border),
+        tonalElevation = 2.dp
     ) {
         Row(
             modifier = Modifier

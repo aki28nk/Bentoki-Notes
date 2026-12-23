@@ -22,9 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
@@ -37,11 +42,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +73,7 @@ import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SolarYellow
 import com.example.ui.theme.WarmCream
+import com.example.util.ExportHelper
 import com.example.util.ImageStorageHelper
 import com.example.util.LocalHaptics
 import kotlinx.coroutines.launch
@@ -78,6 +89,11 @@ fun SettingsSheet(
     onSaveProfile: (displayName: String, username: String, bio: String, photoUrl: String) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleGlassEnabled: (Boolean) -> Unit = {},
+    onGlassTransparencyChange: (Float) -> Unit = {},
+    onGlassBlurChange: (Float) -> Unit = {},
+    onGlassBorderGlowChange: (Float) -> Unit = {},
+    onResetGlassSettings: () -> Unit = {},
     onRestoreNote: (String) -> Unit,
     onDeleteForever: (String) -> Unit,
     onSignOut: () -> Unit,
@@ -93,6 +109,8 @@ fun SettingsSheet(
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio ?: "") }
     var photoUrl by remember(profile?.photoUrl) { mutableStateOf(profile?.photoUrl ?: "") }
     var updateStatus by remember { mutableStateOf("Version ${BuildConfig.VERSION_NAME} • Up to date") }
+    var isExportingApk by remember { mutableStateOf(false) }
+    var apkStatus by remember { mutableStateOf("Export installed APK to share or save") }
     var guestAuthError by remember { mutableStateOf<String?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -224,15 +242,17 @@ fun SettingsSheet(
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                     )
-                    Button(
+                    IosPillButton(
+                        text = "Save Profile",
                         onClick = {
                             haptics.success()
                             onSaveProfile(displayName, username, bio, photoUrl)
                         },
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_save_profile"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = WarmCream, contentColor = Color(0xFF141414))
-                    ) { Text("Save Profile") }
+                        containerColor = WarmCream,
+                        contentColor = Color(0xFF141414),
+                        modifier = Modifier.align(Alignment.End),
+                        testTag = "settings_save_profile"
+                    )
                 }
             }
 
@@ -287,6 +307,135 @@ fun SettingsSheet(
                 }
             }
 
+            // Liquid Glass Effects tuning card (applies strictly to Home +/Voice dock & Shared icons)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF1D1D24),
+                border = BorderStroke(1.dp, Color(0x1FFFFFFF)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.BlurOn, contentDescription = null, tint = Color(0xFFB3D9FF))
+                            Column {
+                                Text("Liquid Glass Effects", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                                Text("Applies to Home +/Voice & Share icons", color = Color(0xFF9C9CA8), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Switch(
+                            checked = preferences.glassEnabled,
+                            onCheckedChange = {
+                                haptics.toggle()
+                                onToggleGlassEnabled(it)
+                            },
+                            modifier = Modifier.testTag("settings_glass_switch")
+                        )
+                    }
+
+                    // Live preview pill over a subtle color gradient so users see transparency, blur & rim glow live
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        CoralTerracotta.copy(alpha = 0.55f),
+                                        SolarYellow.copy(alpha = 0.48f),
+                                        SageGreen.copy(alpha = 0.52f)
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FrostedGlassContainer(
+                            shape = CircleShape,
+                            tintColor = Color(0x9E202028),
+                            borderColor = Color(0x66FFFFFF),
+                            borderWidth = 1.2.dp,
+                            elevation = 10.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Icon(Icons.Rounded.Group, contentDescription = null, tint = SolarYellow, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Text("Live Preview", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium))
+                            }
+                        }
+                    }
+
+                    if (preferences.glassEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Transparency", color = WarmCream, style = MaterialTheme.typography.labelLarge)
+                                Text("${(preferences.glassTransparency * 100).roundToInt()}%", color = SolarYellow, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Slider(
+                                value = preferences.glassTransparency,
+                                onValueChange = onGlassTransparencyChange,
+                                valueRange = 0.15f..0.95f,
+                                colors = SliderDefaults.colors(thumbColor = WarmCream, activeTrackColor = SolarYellow),
+                                modifier = Modifier.testTag("settings_glass_transparency_slider")
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Blur & Frost", color = WarmCream, style = MaterialTheme.typography.labelLarge)
+                                Text("${preferences.glassBlur.roundToInt()} dp", color = SolarYellow, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Slider(
+                                value = preferences.glassBlur,
+                                onValueChange = onGlassBlurChange,
+                                valueRange = 0f..28f,
+                                colors = SliderDefaults.colors(thumbColor = WarmCream, activeTrackColor = SolarYellow),
+                                modifier = Modifier.testTag("settings_glass_blur_slider")
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Edge Specular Glow", color = WarmCream, style = MaterialTheme.typography.labelLarge)
+                                Text("${(preferences.glassBorderGlow * 100).roundToInt()}%", color = SolarYellow, style = MaterialTheme.typography.labelMedium)
+                            }
+                            Slider(
+                                value = preferences.glassBorderGlow,
+                                onValueChange = onGlassBorderGlowChange,
+                                valueRange = 0f..1f,
+                                colors = SliderDefaults.colors(thumbColor = WarmCream, activeTrackColor = SolarYellow),
+                                modifier = Modifier.testTag("settings_glass_border_slider")
+                            )
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            IosPillButton(
+                                text = "Reset Glass",
+                                onClick = {
+                                    haptics.tap()
+                                    onResetGlassSettings()
+                                },
+                                containerColor = Color(0xFF2B2B34),
+                                contentColor = WarmCream,
+                                testTag = "settings_glass_reset_button"
+                            )
+                        }
+                    }
+                }
+            }
+
             // Auto-draft status & Updates
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -306,14 +455,63 @@ fun SettingsSheet(
                                 Text(updateStatus, color = Color(0xFF9C9CA8), style = MaterialTheme.typography.labelSmall)
                             }
                         }
-                        Button(
+                        IosPillButton(
+                            text = "Check",
                             onClick = {
                                 haptics.tap()
-                                updateStatus = "You're on the latest Bentoki Notes build (${BuildConfig.VERSION_NAME})"
+                                updateStatus = "Latest Bentoki Notes build (${BuildConfig.VERSION_NAME})"
                             },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2D36), contentColor = WarmCream)
-                        ) { Text("Check") }
+                            containerColor = Color(0xFF2D2D36),
+                            contentColor = WarmCream
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = SageGreen)
+                            Column {
+                                Text("Export App APK", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                                Text(apkStatus, color = Color(0xFF9C9CA8), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        IosPillButton(
+                            text = if (isExportingApk) "…" else "Export",
+                            onClick = {
+                                if (!isExportingApk) {
+                                    isExportingApk = true
+                                    apkStatus = "Preparing BentokiNotes-v${BuildConfig.VERSION_NAME}.apk…"
+                                    haptics.tap()
+                                    scope.launch {
+                                        ExportHelper.exportInstalledApk(context)
+                                            .onSuccess { file ->
+                                                apkStatus = "Ready (${(file.length() / (1024 * 1024)).coerceAtLeast(1)} MB)"
+                                                ExportHelper.shareFile(
+                                                    context = context,
+                                                    file = file,
+                                                    mimeType = "application/vnd.android.package-archive",
+                                                    title = "Share Bentoki Notes APK"
+                                                )
+                                                haptics.success()
+                                            }
+                                            .onFailure { err ->
+                                                apkStatus = err.localizedMessage ?: "Failed to export APK"
+                                            }
+                                        isExportingApk = false
+                                    }
+                                }
+                            },
+                            enabled = !isExportingApk,
+                            containerColor = SageGreen,
+                            contentColor = Color(0xFF141414),
+                            testTag = "settings_export_apk_button"
+                        )
                     }
                     if (preferences.draftNoteJson.isNotBlank()) {
                         Text(

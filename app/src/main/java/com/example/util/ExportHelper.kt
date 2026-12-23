@@ -13,6 +13,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import com.example.data.NoteDocument
 import com.example.ui.theme.contrastingInk
 import com.example.ui.theme.contrastingMutedInk
@@ -77,6 +78,20 @@ object ExportHelper {
                     files.add(imgFile)
                 }
                 Result.success(files)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun exportInstalledApk(context: Context): Result<File> =
+        withContext(Dispatchers.IO) {
+            try {
+                val sourceApk = File(context.applicationInfo.sourceDir)
+                require(sourceApk.exists()) { "Installed APK source not found." }
+                val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                val destApk = File(exportsDir, "BentokiNotes-v${BuildConfig.VERSION_NAME}.apk")
+                sourceApk.copyTo(destApk, overwrite = true)
+                Result.success(destApk)
             } catch (e: Exception) {
                 Result.failure(e)
             }

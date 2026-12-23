@@ -51,6 +51,8 @@ import com.example.firebase.configureAppCheck
 import com.example.ui.MoonshipViewModel
 import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.ExportSheet
+import com.example.ui.components.LiquidGlassConfig
+import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
 import com.example.ui.components.SettingsSheet
 import com.example.ui.components.SocialMenuSheet
@@ -126,13 +128,28 @@ private fun MoonshipAppRoot() {
         }
     }
 
-    CompositionLocalProvider(LocalHaptics provides haptics) {
+    val glassConfig = remember(prefs.glassEnabled, prefs.glassTransparency, prefs.glassBlur, prefs.glassBorderGlow) {
+        LiquidGlassConfig(
+            enabled = prefs.glassEnabled,
+            transparency = prefs.glassTransparency,
+            blurDp = prefs.glassBlur,
+            borderGlow = prefs.glassBorderGlow
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalHaptics provides haptics,
+        LocalGlassConfig provides glassConfig
+    ) {
         MoonshipTheme(darkTheme = prefs.darkTheme) {
             // First-time-only Matrix + Apple "hello" intro (never shown in menu, never repeated!)
             if (!prefs.introSeen) {
                 MatrixIntroScreen(
                     onFinished = {
-                        scope.launch { preferences.setIntroSeen(true) }
+                        scope.launch {
+                            preferences.setGuestMode(false)
+                            preferences.setIntroSeen(true)
+                        }
                     }
                 )
             } else if (currentUser == null && !prefs.guestMode) {
@@ -246,7 +263,12 @@ private fun AuthenticatedMoonshipApp(
                 isAiBusy = isAiBusy,
                 aiSummaryResult = aiSummaryResult,
                 onClearAiSummary = viewModel::clearAiSummary,
-                onSave = viewModel::saveNote,
+                onSave = { updatedNote, isAutoDraft ->
+                    viewModel.saveNote(updatedNote, isAutoDraft)
+                    if (!isAutoDraft) {
+                        activeNoteId = null
+                    }
+                },
                 onBack = { activeNoteId = null },
                 onOpenShareSheet = { showShareSheet = true },
                 onOpenExportSheet = { showExportSheet = true },
@@ -401,6 +423,11 @@ private fun AuthenticatedMoonshipApp(
             onSaveProfile = viewModel::updateProfile,
             onToggleDarkTheme = viewModel::setDarkTheme,
             onToggleHaptics = viewModel::setHapticsEnabled,
+            onToggleGlassEnabled = viewModel::setGlassEnabled,
+            onGlassTransparencyChange = viewModel::setGlassTransparency,
+            onGlassBlurChange = viewModel::setGlassBlur,
+            onGlassBorderGlowChange = viewModel::setGlassBorderGlow,
+            onResetGlassSettings = viewModel::resetGlassSettings,
             onRestoreNote = viewModel::restoreFromTrash,
             onDeleteForever = viewModel::deleteForever,
             onSignOut = {

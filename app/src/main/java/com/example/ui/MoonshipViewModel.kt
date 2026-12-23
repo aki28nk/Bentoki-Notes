@@ -180,6 +180,11 @@ class MoonshipViewModel(
     fun setDarkTheme(dark: Boolean) = viewModelScope.launch { preferences.setDarkTheme(dark) }
     fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setHapticsEnabled(enabled) }
     fun setGridView(grid: Boolean) = viewModelScope.launch { preferences.setGridView(grid) }
+    fun setGlassEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setGlassEnabled(enabled) }
+    fun setGlassTransparency(value: Float) = viewModelScope.launch { preferences.setGlassTransparency(value) }
+    fun setGlassBlur(value: Float) = viewModelScope.launch { preferences.setGlassBlur(value) }
+    fun setGlassBorderGlow(value: Float) = viewModelScope.launch { preferences.setGlassBorderGlow(value) }
+    fun resetGlassSettings() = viewModelScope.launch { preferences.resetGlassSettings() }
     fun markIntroSeen() = viewModelScope.launch { preferences.setIntroSeen(true) }
 
     fun createNoteAndOpen(
@@ -323,7 +328,7 @@ class MoonshipViewModel(
             val toast = DeletedToastItem(note.id, note.title.ifBlank { "Note" })
             _deletedStack.value = (_deletedStack.value + toast).takeLast(4)
             launch {
-                delay(5000L)
+                delay(7000L)
                 _deletedStack.value = _deletedStack.value.filterNot { it.noteId == note.id }
             }
             return@launch
@@ -333,7 +338,7 @@ class MoonshipViewModel(
                 val toast = DeletedToastItem(note.id, note.title.ifBlank { "Note" })
                 _deletedStack.value = (_deletedStack.value + toast).takeLast(4)
                 launch {
-                    delay(5000L)
+                    delay(7000L)
                     _deletedStack.value = _deletedStack.value.filterNot { it.noteId == note.id }
                 }
             }

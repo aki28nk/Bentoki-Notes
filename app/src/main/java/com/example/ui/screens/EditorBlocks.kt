@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -325,19 +329,37 @@ fun InlineVoiceEqualizerBlock(
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove voice", tint = muted, modifier = Modifier.size(18.dp))
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().height(34.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
             ) {
-                val wave = if (block.waveform.isNotEmpty()) block.waveform else List(22) { (0.2 + (it % 5) * 0.15) }
-                wave.take(22).forEach { v ->
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .height((v * 30.0).toFloat().coerceIn(5f, 30f).dp)
-                            .clip(CircleShape)
-                            .background(ink.copy(alpha = 0.72f))
+                val rawWave = if (block.waveform.isNotEmpty()) {
+                    block.waveform
+                } else {
+                    List(36) { 0.16 + kotlin.math.abs(kotlin.math.sin(it * 0.45)) * 0.68 }
+                }
+                val count = rawWave.size.coerceIn(16, 48)
+                val cy = size.height * 0.5f
+                val maxHalfH = size.height * 0.44f
+                val step = size.width / count.toFloat()
+                val barW = (step * 0.52f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+
+                drawLine(
+                    color = ink.copy(alpha = 0.14f),
+                    start = Offset(0f, cy),
+                    end = Offset(size.width, cy),
+                    strokeWidth = 1.dp.toPx()
+                )
+                for (i in 0 until count) {
+                    val v = rawWave[i % rawWave.size].toFloat().coerceIn(0.08f, 1f)
+                    val x = i * step + (step - barW) * 0.5f
+                    val halfH = (v * maxHalfH).coerceAtLeast(2.dp.toPx())
+                    drawRoundRect(
+                        color = ink.copy(alpha = 0.45f + v * 0.45f),
+                        topLeft = Offset(x, cy - halfH),
+                        size = Size(barW, halfH * 2f),
+                        cornerRadius = CornerRadius(barW, barW)
                     )
                 }
             }

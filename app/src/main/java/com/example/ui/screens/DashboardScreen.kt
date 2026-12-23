@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,11 +70,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.AppPreferences
 import com.example.data.ChecklistItem
 import com.example.data.NoteCategory
@@ -88,6 +92,7 @@ import com.example.ui.components.GradientStatusBarScrim
 import com.example.ui.components.MiniTrashUndoBar
 import com.example.ui.components.ThanosSnapOverlay
 import com.example.ui.theme.CoralTerracotta
+import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LightBorder
 import com.example.ui.theme.LightCanvas
 import com.example.ui.theme.LightElevated
@@ -199,26 +204,54 @@ fun DashboardScreen(
                 )
             }
     ) {
+        // Subtle centered Bentoki Notes logo + name watermark in the background
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .alpha(if (isDark) 0.08f else 0.06f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_moonship),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(132.dp)
+                    .clip(CircleShape)
+            )
+            Text(
+                text = "BENTOKI NOTES",
+                fontFamily = JetBrainsMono,
+                fontSize = 14.sp,
+                letterSpacing = 4.sp,
+                color = onCanvas
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Top Header ("My\nNotes" + :: 4-dot grid icon button)
+            // Top Header ("My\nNotes" + [Bentoki Notes brand pill] [Social] [:: Menu])
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 22.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
+                    .padding(start = 22.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
                 if (activeCollection != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         CircleIconActionButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back to all notes",
                             onClick = { onOpenCollection(null) },
-                            containerColor = surfaceBg,
+                            containerColor = surfaceBg.copy(alpha = 0.82f),
                             iconColor = onCanvas,
                             borderColor = borderCol
                         )
@@ -227,7 +260,9 @@ fun DashboardScreen(
                             Text(
                                 activeCollection.title,
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = onCanvas
+                                color = onCanvas,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -239,50 +274,84 @@ fun DashboardScreen(
                     )
                 }
 
+                // Top-right cluster: Material app name & logo pill + Liquid Glass Social icon + Material 4-dot menu
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = surfaceBg,
+                        border = BorderStroke(1.dp, borderCol)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_launcher_moonship),
+                                contentDescription = "Bentoki Notes logo",
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                            )
+                            Text(
+                                text = "Bentoki\nNotes",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = onCanvas,
+                                maxLines = 2
+                            )
+                        }
+                    }
+
                     CircleIconActionButton(
                         icon = Icons.Rounded.Group,
-                        contentDescription = "Social & nicknames",
+                        contentDescription = "Social & shared notes",
                         onClick = {
                             haptics.tap()
                             onOpenSocialMenu()
                         },
-                        containerColor = surfaceBg,
+                        containerColor = if (isDark) Color(0xB8202028) else Color(0xCCFFFFFF),
                         iconColor = SolarYellow,
-                        borderColor = borderCol,
-                        visualSize = 46.dp,
+                        borderColor = if (isDark) Color(0x52FFFFFF) else Color(0x30000000),
+                        visualSize = 44.dp,
+                        useGlass = true,
                         modifier = Modifier.testTag("dashboard_social_button")
                     )
 
-                    // 4-dot menu icon button (::)
-                    Box(
+                    // Material 4-dot menu icon button (::)
+                    Surface(
+                        shape = CircleShape,
+                        color = surfaceBg,
+                        border = BorderStroke(1.dp, borderCol),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(surfaceBg)
-                            .border(1.dp, borderCol, CircleShape)
+                            .size(44.dp)
                             .testTag("dashboard_menu_button")
+                            .clip(CircleShape)
                             .clickable {
                                 haptics.tap()
                                 showRightMenuDrawer = true
-                            },
-                        contentAlignment = Alignment.Center
+                            }
                     ) {
-                        if (isAiBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
-                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
-                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (isAiBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                        Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                        Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                    }
                                 }
                             }
                         }
@@ -312,23 +381,27 @@ fun DashboardScreen(
                 ) {
                     tabs.forEach { (slug, label, count) ->
                         val active = selectedCategorySlug == slug
-                        Box(
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) {
+                                if (isDark) Color(0xFF23232A) else Color(0xFFFFFFFF)
+                            } else {
+                                surfaceBg
+                            },
+                            border = BorderStroke(
+                                width = if (active) 1.4.dp else 1.dp,
+                                color = if (active) onCanvas.copy(alpha = 0.78f) else borderCol
+                            ),
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) surfaceBg else Color.Transparent)
-                                .border(
-                                    width = if (active) 1.5.dp else 1.dp,
-                                    color = if (active) onCanvas else borderCol,
-                                    shape = CircleShape
-                                )
                                 .testTag("category_pill_$slug")
+                                .clip(CircleShape)
                                 .clickable {
                                     haptics.tick()
                                     onSelectCategory(slug)
                                 }
-                                .padding(horizontal = 18.dp, vertical = 10.dp)
                         ) {
                             Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -344,7 +417,7 @@ fun DashboardScreen(
                                         modifier = Modifier
                                             .size(22.dp)
                                             .clip(CircleShape)
-                                            .background(if (isDark) Color(0xFF2B2B30) else Color(0xFFE5DFD2)),
+                                            .background(if (isDark) Color(0xFF2F2F36) else Color(0xFFE5DFD2)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -424,7 +497,8 @@ fun DashboardScreen(
                                             note = row.note,
                                             itemCount = count,
                                             onOpen = { onOpenCollection(row.note.id) },
-                                            onToggleFavorite = { onToggleFavorite(row.note) }
+                                            onToggleFavorite = { onToggleFavorite(row.note) },
+                                            onDeleteSnap = { onDeleteNoteWithSnap(row.note) }
                                         )
                                     }
                                     is BentoRow.Pair -> {
@@ -470,7 +544,8 @@ fun DashboardScreen(
                                         note = note,
                                         itemCount = regularNotes.count { it.parentCollectionId == note.id },
                                         onOpen = { onOpenCollection(note.id) },
-                                        onToggleFavorite = { onToggleFavorite(note) }
+                                        onToggleFavorite = { onToggleFavorite(note) },
+                                        onDeleteSnap = { onDeleteNoteWithSnap(note) }
                                     )
                                 } else {
                                     BentoNoteCard(
@@ -512,10 +587,11 @@ fun DashboardScreen(
                 .navigationBarsPadding()
                 .padding(bottom = 96.dp)
         ) {
-            FrostedGlassContainer(
-                shape = RoundedCornerShape(28.dp),
-                tintColor = Color(0xEA17171C),
-                borderColor = Color(0x38FFFFFF)
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = if (isDark) Color(0xFF19191F) else Color(0xFFFFFFFF),
+                border = BorderStroke(1.dp, borderCol),
+                shadowElevation = 8.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -545,16 +621,17 @@ fun DashboardScreen(
             }
         }
 
-        // Floating Bottom Glassmorphic Action Dock (+ and Mic)
+        // Floating Bottom Glassmorphic Action Dock (+ and Mic) matching reference
         FrostedGlassContainer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 20.dp),
             shape = CircleShape,
-            tintColor = if (isDark) Color(0xB825252B) else Color(0xCCFFFFFF),
-            borderColor = if (isDark) Color(0x40FFFFFF) else Color(0x28000000),
-            borderWidth = 1.dp
+            tintColor = if (isDark) Color(0x9E26262E) else Color(0xCCFFFFFF),
+            borderColor = if (isDark) Color(0x58FFFFFF) else Color(0x30000000),
+            borderWidth = 1.2.dp,
+            elevation = 16.dp
         ) {
             Row(
                 modifier = Modifier.padding(6.dp),

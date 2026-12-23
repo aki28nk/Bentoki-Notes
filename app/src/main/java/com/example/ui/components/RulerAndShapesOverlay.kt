@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Rectangle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -196,11 +197,12 @@ fun ShapePickerStrip(
         "circle" to Icons.Rounded.Circle,
         "triangle" to Icons.Rounded.ChangeHistory
     )
-    FrostedGlassContainer(
+    Surface(
         modifier = modifier.padding(horizontal = 20.dp),
         shape = RoundedCornerShape(999.dp),
-        tintColor = pageColor.copy(alpha = 0.88f),
-        borderColor = accentColor.copy(alpha = 0.5f)
+        color = pageColor.copy(alpha = 0.96f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+        tonalElevation = 2.dp
     ) {
         Row(
             modifier = Modifier

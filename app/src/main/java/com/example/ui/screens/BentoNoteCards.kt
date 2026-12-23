@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -65,6 +66,7 @@ fun CollectionBannerCard(
     itemCount: Int,
     onOpen: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onDeleteSnap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
@@ -125,14 +127,24 @@ fun CollectionBannerCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                HeartBadgeButton(
-                    favorite = note.favorite,
-                    ink = ink,
-                    onClick = {
-                        haptics.toggle()
-                        onToggleFavorite()
-                    }
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    DeleteBadgeButton(
+                        ink = ink,
+                        testTag = "delete_card_${note.id}",
+                        onClick = {
+                            haptics.snapDelete()
+                            onDeleteSnap()
+                        }
+                    )
+                    HeartBadgeButton(
+                        favorite = note.favorite,
+                        ink = ink,
+                        onClick = {
+                            haptics.toggle()
+                            onToggleFavorite()
+                        }
+                    )
+                }
             }
         }
     }
@@ -189,11 +201,11 @@ fun BentoNoteCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 10.dp, top = 8.dp),
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(top = 4.dp)) {
                     Text(
                         text = note.title.ifBlank { "Untitled" },
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -238,11 +250,12 @@ fun BentoNoteCard(
                 )
             }
 
+            val hasImage = !note.coverImageRef.isNullOrBlank() || note.blocks.any { it.imageRefs.isNotEmpty() }
             when {
                 note.checklistItems.isNotEmpty() -> {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Column(
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         note.checklistItems.take(4).forEach { item ->
@@ -285,7 +298,7 @@ fun BentoNoteCard(
                     }
                 }
 
-                !note.coverImageRef.isNullOrBlank() || note.blocks.any { it.imageRefs.isNotEmpty() } -> {
+                hasImage -> {
                     val imgRef = note.coverImageRef ?: note.blocks.firstNotNullOfOrNull { it.imageRefs.firstOrNull() }
                     Spacer(modifier = Modifier.height(8.dp))
                     val drawableRes = ImageStorageHelper.resolveDrawableRes(imgRef)
@@ -311,13 +324,29 @@ fun BentoNoteCard(
                                 modifier = Modifier.fillMaxWidth().height(136.dp)
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 6.dp, bottom = 6.dp)
+                        ) {
+                            DeleteBadgeButton(
+                                ink = Color.White,
+                                containerAlpha = 0.45f,
+                                containerColor = Color.Black,
+                                testTag = "delete_card_${note.id}",
+                                onClick = {
+                                    haptics.snapDelete()
+                                    onDeleteSnap()
+                                }
+                            )
+                        }
                     }
                 }
 
                 note.noteType == "voice" -> {
                     Spacer(modifier = Modifier.height(10.dp))
                     Column(
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
@@ -357,7 +386,26 @@ fun BentoNoteCard(
                         color = ink.copy(alpha = 0.82f),
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp)
+                    )
+                }
+            }
+
+            if (note.checklistItems.isNotEmpty() || !hasImage) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DeleteBadgeButton(
+                        ink = ink,
+                        testTag = "delete_card_${note.id}",
+                        onClick = {
+                            haptics.snapDelete()
+                            onDeleteSnap()
+                        }
                     )
                 }
             }
@@ -374,18 +422,47 @@ private fun HeartBadgeButton(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(34.dp)
+            .size(32.dp)
             .clip(CircleShape)
-            .background(ink.copy(alpha = 0.12f))
-            .border(BorderStroke(1.dp, ink.copy(alpha = 0.18f)), CircleShape)
+            .background(Color.White.copy(alpha = 0.22f))
+            .border(BorderStroke(1.dp, ink.copy(alpha = 0.22f)), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             contentDescription = if (favorite) "Unfavorite" else "Favorite",
-            tint = if (favorite) ink else ink.copy(alpha = 0.8f),
-            modifier = Modifier.size(16.dp)
+            tint = if (favorite) ink else ink.copy(alpha = 0.85f),
+            modifier = Modifier.size(15.dp)
         )
     }
 }
+
+@Composable
+private fun DeleteBadgeButton(
+    ink: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    containerColor: Color = Color.White,
+    containerAlpha: Float = 0.18f
+) {
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(containerColor.copy(alpha = containerAlpha))
+            .border(BorderStroke(1.dp, ink.copy(alpha = 0.24f)), CircleShape)
+            .testTag(testTag)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.DeleteOutline,
+            contentDescription = "Delete note",
+            tint = ink.copy(alpha = 0.90f),
+            modifier = Modifier.size(15.dp)
+        )
+    }
+}
+

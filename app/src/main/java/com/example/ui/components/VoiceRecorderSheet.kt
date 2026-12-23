@@ -9,14 +9,15 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,8 +30,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,14 +44,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -61,11 +65,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.ai.VoiceAiAnalysis
 import com.example.ui.theme.CoralTerracotta
+import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SolarYellow
 import com.example.ui.theme.WarmCream
 import com.example.util.LocalHaptics
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sin
+
+private const val EQ_BAR_COUNT = 52
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,7 +99,12 @@ fun VoiceRecorderSheet(
     var transcript by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("Tap mic for live transcription") }
     var elapsedSec by remember { mutableLongStateOf(0L) }
-    val bars = remember { mutableStateListOf<Double>().apply { repeat(22) { add(0.18) } } }
+    var liveRms by remember { mutableFloatStateOf(0.08f) }
+    var phase by remember { mutableFloatStateOf(0f) }
+
+    val bars = remember { mutableStateListOf<Float>().apply { repeat(EQ_BAR_COUNT) { add(0.08f) } } }
+    val peaks = remember { mutableStateListOf<Float>().apply { repeat(EQ_BAR_COUNT) { add(0.08f) } } }
+    val savedHistory = remember { mutableStateListOf<Double>() }
 
     val recognizer = remember(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -112,9 +127,10 @@ fun VoiceRecorderSheet(
             override fun onReadyForSpeech(params: Bundle?) { statusText = "Listening live…" }
             override fun onBeginningOfSpeech() { statusText = "Transcribing…" }
             override fun onRmsChanged(rmsdB: Float) {
-                val norm = ((rmsdB + 2f) / 12f).coerceIn(0.12f, 1f).toDouble()
-                if (bars.size >= 22) bars.removeAt(0)
-                bars.add(norm)
+                val norm = ((rmsdB + 2f) / 11f).coerceIn(0.08f, 1f)
+                liveRms = norm
+                if (savedHistory.size >= 40) savedHistory.removeAt(0)
+                savedHistory.add(norm.toDouble())
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { isRecording = false; statusText = "Recording paused" }
@@ -148,6 +164,48 @@ fun VoiceRecorderSheet(
         if (granted) startListening() else statusText = "Microphone permission denied. Type transcript below."
     }
 
+    // 60fps studio equalizer physics: Gaussian center envelope, harmonics, fast attack & slow decay, peak hold
+    LaunchedEffect(isRecording) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                lastNs = ns
+                phase += dt * if (isRecording) 8.2f else 1.8f
+                if (!isRecording) {
+                    liveRms = (liveRms * (1f - dt * 5f)).coerceAtLeast(0.06f)
+                }
+
+                val center = (EQ_BAR_COUNT - 1) * 0.5f
+                for (i in 0 until EQ_BAR_COUNT) {
+                    val normPos = (i - center) / center // -1..1
+                    val envelope = exp(-normPos * normPos * 2.6f)
+                    val target = if (isRecording) {
+                        val h1 = abs(sin(phase + i * 0.44f))
+                        val h2 = abs(sin(phase * 1.73f - i * 0.71f))
+                        val h3 = abs(sin(phase * 0.58f + i * 1.18f))
+                        val bandEnergy = (0.48f * h1 + 0.32f * h2 + 0.20f * h3)
+                        (0.09f + liveRms * envelope * (0.35f + 0.85f * bandEnergy)).coerceIn(0.06f, 0.98f)
+                    } else {
+                        val idleWave = 0.045f + 0.055f * envelope * (0.5f + 0.5f * sin(phase + i * 0.32f))
+                        idleWave.coerceIn(0.04f, 0.14f)
+                    }
+
+                    val current = bars[i]
+                    val next = if (target > current) {
+                        current + (target - current) * (dt * 18f).coerceAtMost(1f)
+                    } else {
+                        current + (target - current) * (dt * 6.5f).coerceAtMost(1f)
+                    }
+                    bars[i] = next
+
+                    val pk = peaks[i]
+                    peaks[i] = if (next >= pk) next else (pk - dt * 0.28f).coerceAtLeast(next)
+                }
+            }
+        }
+    }
+
     LaunchedEffect(isRecording) {
         while (isRecording) {
             delay(1000L)
@@ -165,66 +223,103 @@ fun VoiceRecorderSheet(
         }
     }
 
+    // Strictly clean Material 3 surface (no Liquid Glass inside Voice Recorder)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color(0xFF141418),
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text("Voice AI Studio", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-            Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFAAAAB5))
+            Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9C9CA8))
 
-            // Live animated equalizer bars
+            // Realistic dual-mirrored 52-band studio waveform equalizer with peak-hold dots
             Surface(
-                modifier = Modifier.fillMaxWidth().height(84.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF1E1E24),
-                border = BorderStroke(1.dp, if (isRecording) CoralTerracotta.copy(alpha = 0.6f) else Color(0x22FFFFFF))
+                modifier = Modifier.fillMaxWidth().height(112.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xFF0E0E12),
+                border = BorderStroke(
+                    1.dp,
+                    if (isRecording) CoralTerracotta.copy(alpha = 0.55f) else Color(0x22FFFFFF)
+                )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    bars.forEachIndexed { idx, amp ->
-                        val animH by animateFloatAsState(
-                            targetValue = (amp * 54f).toFloat().coerceIn(8f, 56f),
-                            label = "eq_$idx"
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cy = size.height * 0.5f
+                        val maxHalfH = size.height * 0.44f
+                        val step = size.width / EQ_BAR_COUNT.toFloat()
+                        val barW = (step * 0.54f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+
+                        // Subtle studio baseline rule
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.10f),
+                            start = Offset(0f, cy),
+                            end = Offset(size.width, cy),
+                            strokeWidth = 1.dp.toPx()
                         )
-                        Box(
-                            modifier = Modifier
-                                .width(6.dp)
-                                .height(animH.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        isRecording && idx % 3 == 0 -> CoralTerracotta
-                                        isRecording -> SolarYellow
-                                        else -> Color(0xFF555562)
-                                    }
+
+                        for (i in 0 until EQ_BAR_COUNT) {
+                            val amp = bars[i]
+                            val peak = peaks[i]
+                            val x = i * step + (step - barW) * 0.5f
+                            val halfH = (amp * maxHalfH).coerceAtLeast(2.dp.toPx())
+
+                            val brush = if (isRecording) {
+                                Brush.verticalGradient(
+                                    colors = listOf(CoralTerracotta, SolarYellow, WarmCream, SolarYellow, CoralTerracotta),
+                                    startY = cy - maxHalfH,
+                                    endY = cy + maxHalfH
                                 )
-                        )
+                            } else {
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF6B6B76), Color(0xFF8C8C96), Color(0xFF6B6B76)),
+                                    startY = cy - halfH,
+                                    endY = cy + halfH
+                                )
+                            }
+
+                            drawRoundRect(
+                                brush = brush,
+                                topLeft = Offset(x, cy - halfH),
+                                size = Size(barW, halfH * 2f),
+                                cornerRadius = CornerRadius(barW, barW)
+                            )
+
+                            // Peak-hold micro dots when recording
+                            if (isRecording && peak > amp + 0.04f) {
+                                val peakOffset = peak * maxHalfH
+                                drawCircle(
+                                    color = WarmCream.copy(alpha = 0.85f),
+                                    radius = barW * 0.42f,
+                                    center = Offset(x + barW * 0.5f, cy - peakOffset)
+                                )
+                                drawCircle(
+                                    color = WarmCream.copy(alpha = 0.45f),
+                                    radius = barW * 0.36f,
+                                    center = Offset(x + barW * 0.5f, cy + peakOffset)
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             Text(
                 text = String.format("%02d:%02d", elapsedSec / 60, elapsedSec % 60),
+                fontFamily = JetBrainsMono,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = WarmCream
             )
 
-            // Big record/stop button
-            Button(
+            // Minimalist iOS-inspired record/stop circle button
+            Surface(
                 onClick = {
                     if (isRecording) {
                         recognizer?.stopListening()
@@ -236,18 +331,19 @@ fun VoiceRecorderSheet(
                         permLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 },
-                modifier = Modifier.size(68.dp).testTag("voice_record_toggle"),
+                modifier = Modifier.size(66.dp).testTag("voice_record_toggle"),
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecording) CoralTerracotta else WarmCream,
-                    contentColor = Color(0xFF141414)
-                )
+                color = if (isRecording) CoralTerracotta else Color.White,
+                contentColor = Color(0xFF141416),
+                border = BorderStroke(3.dp, if (isRecording) CoralTerracotta.copy(alpha = 0.3f) else Color(0x33FFFFFF))
             ) {
-                Icon(
-                    imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (isRecording) "Stop recording" else "Start recording",
-                    modifier = Modifier.size(28.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (isRecording) "Stop recording" else "Start recording",
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
 
             OutlinedTextField(
@@ -258,20 +354,20 @@ fun VoiceRecorderSheet(
                 minLines = 3,
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth().testTag("voice_transcript_input"),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = SolarYellow,
+                    focusedBorderColor = WarmCream,
                     unfocusedBorderColor = Color(0xFF34343D)
                 )
             )
 
             if (aiAnalysis != null) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = SageGreen.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, SageGreen.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, SageGreen.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -290,41 +386,49 @@ fun VoiceRecorderSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                Surface(
                     onClick = {
                         haptics.tap()
                         onAnalyzeWithAi(transcript)
                     },
                     enabled = transcript.isNotBlank() && !isAiBusy,
-                    modifier = Modifier.weight(1f).height(52.dp).testTag("voice_ai_summarize_button"),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("voice_ai_summarize_button"),
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF282832), contentColor = SolarYellow)
+                    color = Color(0xFF25252D),
+                    contentColor = SolarYellow
                 ) {
-                    if (isAiBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AI Summarize")
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        if (isAiBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Summarize", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-                Button(
+                Surface(
                     onClick = {
                         haptics.success()
-                        onSaveVoiceNote(transcript.ifBlank { "Voice memo" }, elapsedSec.coerceAtLeast(1L), bars.toList(), aiAnalysis)
+                        val wf = if (savedHistory.isNotEmpty()) savedHistory.toList() else bars.take(32).map { it.toDouble() }
+                        onSaveVoiceNote(transcript.ifBlank { "Voice memo" }, elapsedSec.coerceAtLeast(1L), wf, aiAnalysis)
                     },
-                    modifier = Modifier.weight(1f).height(52.dp).testTag("voice_save_button"),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("voice_save_button"),
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141414))
+                    color = Color.White,
+                    contentColor = Color(0xFF141416)
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Note")
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

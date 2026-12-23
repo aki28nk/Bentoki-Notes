@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -70,7 +71,6 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Straighten
@@ -83,12 +83,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,12 +112,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -132,10 +130,10 @@ import com.example.ui.components.AvatarCircle
 import com.example.ui.components.BrushSizeSlider3D
 import com.example.ui.components.CircleIconActionButton
 import com.example.ui.components.ColorWheelDialog
-import com.example.ui.components.FrostedGlassContainer
 import com.example.ui.components.GradientStatusBarScrim
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.InteractiveRulerOverlay
+import com.example.ui.components.IosPillButton
 import com.example.ui.components.ShapePickerStrip
 import com.example.ui.components.ShapesOverlayLayer
 import com.example.ui.theme.CoralTerracotta
@@ -159,6 +157,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.hypot
 
+private enum class EditorBottomMode { TOOLS, DRAW, FORMAT, INSERT }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteEditorScreen(
@@ -181,12 +181,12 @@ fun NoteEditorScreen(
 
     // Local draft state so typing, drawing, and checklists feel 120fps instant
     var draft by remember(note.id) { mutableStateOf(note) }
-    var isDrawMode by remember { mutableStateOf(false) }
+    var bottomMode by remember { mutableStateOf(EditorBottomMode.TOOLS) }
+    val isDrawMode = bottomMode == EditorBottomMode.DRAW
     var showSizeSlider by remember { mutableStateOf(false) }
     var showRuler by remember { mutableStateOf(false) }
     var showShapePicker by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var showInsertSheet by remember { mutableStateOf(false) }
     var showPageColorWheel by remember { mutableStateOf(false) }
     var showBrushColorWheel by remember { mutableStateOf(false) }
     var showAddTaskDialog by remember { mutableStateOf(false) }
@@ -231,12 +231,15 @@ fun NoteEditorScreen(
     val controlBg = pageColor.tintedControlSurface(0.16f)
     val toolbarGlass = if (pageColor.isDarkSurface()) pageColor.copy(alpha = 0.85f) else CreamToolbarGlass
 
-    // Back handler saves & pops cleanly instead of exiting app (#15!)
+    // Back handler exits active mini-bar or saves & pops cleanly
     BackHandler {
         if (focusedHighlightBlockId != null) {
             focusedHighlightBlockId = null
-        } else if (isDrawMode) {
-            isDrawMode = false
+        } else if (bottomMode != EditorBottomMode.TOOLS) {
+            bottomMode = EditorBottomMode.TOOLS
+            showSizeSlider = false
+            showShapePicker = false
+            showRuler = false
         } else {
             onSave(draft, false)
             onBack()
@@ -297,13 +300,13 @@ fun NoteEditorScreen(
                 .statusBarsPadding()
                 .imePadding()
         ) {
-            // --- Top Navigation Bar ---
+            // --- Minimalist iOS-style Top Navigation Bar ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CircleIconActionButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -315,26 +318,37 @@ fun NoteEditorScreen(
                     containerColor = controlBg,
                     iconColor = ink,
                     borderColor = ink.copy(alpha = 0.14f),
+                    visualSize = 40.dp,
+                    iconSize = 20.dp,
+                    useGlass = false,
                     testTag = "editor_back_button"
                 )
 
-                // Shared status (only shows "Shared to" + avatars if actually shared! #50)
+                // Shared status or subtle sync label
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.clickable {
-                        haptics.tap()
-                        onOpenShareSheet()
-                    }
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            haptics.tap()
+                            onOpenShareSheet()
+                        }
+                        .padding(horizontal = 6.dp)
                 ) {
                     if (draft.isSharedWithOthers()) {
-                        Text("Shared to", style = MaterialTheme.typography.labelLarge, color = ink.copy(alpha = 0.8f))
+                        Text(
+                            "Shared",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ink.copy(alpha = 0.8f),
+                            maxLines = 1
+                        )
                         Row {
-                            draft.collaboratorProfiles.take(3).forEachIndexed { idx, col ->
+                            draft.collaboratorProfiles.take(2).forEachIndexed { idx, col ->
                                 AvatarCircle(
                                     photoRef = col.photoUrl,
                                     displayName = col.displayName,
-                                    size = 30.dp,
+                                    size = 26.dp,
                                     borderColor = pageColor,
                                     modifier = Modifier.offset(x = (-idx * 8).dp).zIndex((10 - idx).toFloat())
                                 )
@@ -344,91 +358,107 @@ fun NoteEditorScreen(
                         Text(
                             text = saveStatus,
                             style = MaterialTheme.typography.labelMedium,
-                            color = muted
+                            color = muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    // Explicit Save button (#6!)
-                    IconButton(
-                        onClick = {
-                            haptics.success()
-                            onSave(draft, false)
-                        },
-                        modifier = Modifier.testTag("editor_save_button")
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = "Save note", tint = ink, modifier = Modifier.size(21.dp))
-                    }
-                    // Important Toggle (#5!)
-                    IconButton(
-                        onClick = {
-                            haptics.toggle()
-                            mutate { it.copy(important = !it.important) }
-                        },
-                        modifier = Modifier.testTag("editor_important_button")
-                    ) {
-                        Icon(
-                            if (draft.important) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                            contentDescription = "Mark important",
-                            tint = if (draft.important) CoralTerracotta else ink,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    // Share / Export Circle Button
-                    CircleIconActionButton(
-                        icon = Icons.Rounded.IosShare,
-                        contentDescription = "Share note",
-                        onClick = onOpenShareSheet,
-                        containerColor = controlBg,
-                        iconColor = ink,
-                        borderColor = ink.copy(alpha = 0.14f),
-                        visualSize = 40.dp,
-                        iconSize = 18.dp,
-                        testTag = "editor_share_button"
+                // Minimalist iOS-style Save pill (saves & returns to home screen)
+                IosPillButton(
+                    text = "Save",
+                    onClick = {
+                        haptics.success()
+                        onSave(draft, false)
+                    },
+                    containerColor = ink,
+                    contentColor = pageColor,
+                    testTag = "editor_save_button"
+                )
+
+                // Visible Delete button on every note
+                IconButton(
+                    onClick = {
+                        haptics.snapDelete()
+                        onDeleteWithSnap(draft)
+                    },
+                    modifier = Modifier.testTag("editor_delete_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete note",
+                        tint = CoralTerracotta,
+                        modifier = Modifier.size(21.dp)
                     )
-                    Box {
-                        IconButton(onClick = {
-                            haptics.tap()
-                            showMoreMenu = true
-                        }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options", tint = ink)
-                        }
-                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Page Color & Wheel") },
-                                leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
-                                onClick = { showMoreMenu = false; showPageColorWheel = true }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (draft.favorite) "Remove Favorite" else "Favorite Note") },
-                                leadingIcon = { Icon(if (draft.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, contentDescription = null) },
-                                onClick = { showMoreMenu = false; mutate { it.copy(favorite = !it.favorite) } }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Slide Pages: ${if (draft.slidePagesEnabled) "ON" else "OFF"}") },
-                                leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    mutate { it.copy(slidePagesEnabled = !it.slidePagesEnabled, pageCount = it.pageCount.coerceAtLeast(2)) }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("AI Summarize Note") },
-                                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                                onClick = { showMoreMenu = false; onSummarizeWithAi(draft) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Export PDF / Images") },
-                                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
-                                onClick = { showMoreMenu = false; onOpenExportSheet() }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete Note") },
-                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CoralTerracotta) },
-                                onClick = { showMoreMenu = false; onDeleteWithSnap(draft) }
-                            )
-                        }
+                }
+
+                // Share icon (the ONLY Liquid Glass element inside the editor)
+                CircleIconActionButton(
+                    icon = Icons.Rounded.IosShare,
+                    contentDescription = "Share note",
+                    onClick = onOpenShareSheet,
+                    containerColor = controlBg,
+                    iconColor = ink,
+                    borderColor = ink.copy(alpha = 0.35f),
+                    visualSize = 40.dp,
+                    iconSize = 18.dp,
+                    useGlass = true,
+                    testTag = "editor_share_button"
+                )
+
+                Box {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        showMoreMenu = true
+                    }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "More options", tint = ink)
+                    }
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (draft.important) "Remove Important" else "Mark Important") },
+                            leadingIcon = {
+                                Icon(
+                                    if (draft.important) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    contentDescription = null,
+                                    tint = if (draft.important) CoralTerracotta else ink
+                                )
+                            },
+                            onClick = { showMoreMenu = false; mutate { it.copy(important = !it.important) } }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Page Color & Wheel") },
+                            leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
+                            onClick = { showMoreMenu = false; showPageColorWheel = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (draft.favorite) "Remove Favorite" else "Favorite Note") },
+                            leadingIcon = { Icon(if (draft.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, contentDescription = null) },
+                            onClick = { showMoreMenu = false; mutate { it.copy(favorite = !it.favorite) } }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Slide Pages: ${if (draft.slidePagesEnabled) "ON" else "OFF"}") },
+                            leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                mutate { it.copy(slidePagesEnabled = !it.slidePagesEnabled, pageCount = it.pageCount.coerceAtLeast(2)) }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("AI Summarize Note") },
+                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                            onClick = { showMoreMenu = false; onSummarizeWithAi(draft) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Export PDF / Images") },
+                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                            onClick = { showMoreMenu = false; onOpenExportSheet() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete Note") },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CoralTerracotta) },
+                            onClick = { showMoreMenu = false; onDeleteWithSnap(draft) }
+                        )
                     }
                 }
             }
@@ -599,12 +629,13 @@ fun NoteEditorScreen(
                                     )
                                 }
                                 else -> {
-                                    // Selection Focus Toolbar (Screen 3!)
+                                    // Clean Material Selection Focus Toolbar (no glass inside editor)
                                     AnimatedVisibility(visible = isFocused) {
-                                        FrostedGlassContainer(
+                                        Surface(
                                             shape = CircleShape,
-                                            tintColor = toolbarGlass,
-                                            borderColor = ink.copy(alpha = 0.16f),
+                                            color = if (pageColor.isDarkSurface()) Color(0xFF23232A) else Color(0xFFFFFFFF),
+                                            border = BorderStroke(1.dp, ink.copy(alpha = 0.16f)),
+                                            shadowElevation = 4.dp,
                                             modifier = Modifier.padding(bottom = 8.dp)
                                         ) {
                                             Row(
@@ -724,69 +755,8 @@ fun NoteEditorScreen(
                             )
                         }
 
-                        // Inline Floating Tool Pill (+, Camera, Pen, List) matching Screen 2!
-                        FrostedGlassContainer(
-                            shape = CircleShape,
-                            tintColor = toolbarGlass,
-                            borderColor = ink.copy(alpha = 0.14f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black)
-                                        .testTag("editor_insert_plus")
-                                        .clickable {
-                                            haptics.toggle()
-                                            showInsertSheet = true
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Insert block", tint = Color.White)
-                                }
-                                CircleIconActionButton(
-                                    icon = Icons.Rounded.CameraAlt,
-                                    contentDescription = "Add photos",
-                                    onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    containerColor = ink.copy(alpha = 0.1f),
-                                    iconColor = ink,
-                                    borderColor = Color.Transparent,
-                                    visualSize = 44.dp
-                                )
-                                CircleIconActionButton(
-                                    icon = Icons.Rounded.Brush,
-                                    contentDescription = "Toggle on-page drawing",
-                                    onClick = {
-                                        haptics.toggle()
-                                        isDrawMode = !isDrawMode
-                                    },
-                                    containerColor = if (isDrawMode) ink else ink.copy(alpha = 0.1f),
-                                    iconColor = if (isDrawMode) pageColor else ink,
-                                    borderColor = Color.Transparent,
-                                    visualSize = 44.dp,
-                                    testTag = "editor_draw_toggle"
-                                )
-                                CircleIconActionButton(
-                                    icon = Icons.Rounded.FormatListBulleted,
-                                    contentDescription = "Add checklist item",
-                                    onClick = { showAddTaskDialog = true },
-                                    containerColor = ink.copy(alpha = 0.1f),
-                                    iconColor = ink,
-                                    borderColor = Color.Transparent,
-                                    visualSize = 44.dp
-                                )
-                            }
-                        }
-
-                        // Generous free space below pill so sketches & doodles ("Empathize") sit comfortably on page
-                        Spacer(modifier = Modifier.height(260.dp))
+                        // Generous free space below content so sketches & doodles sit comfortably on page
+                        Spacer(modifier = Modifier.height(220.dp))
                     }
 
                     // --- Direct On-Page Geometric Shapes Layer ---
@@ -908,229 +878,404 @@ fun NoteEditorScreen(
                 }
             }
 
-            // --- Drawing Brush Bar + Floating 3D px Size Slider (when in draw mode) ---
-            AnimatedVisibility(visible = isDrawMode) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AnimatedVisibility(visible = showSizeSlider) {
-                        BrushSizeSlider3D(
-                            sizePx = brushSizePx,
-                            pageColor = pageColor,
-                            accentColor = brushColor,
-                            onSizeChange = { brushSizePx = it }
-                        )
-                    }
-                    AnimatedVisibility(visible = showShapePicker) {
-                        ShapePickerStrip(
-                            accentColor = brushColor,
-                            pageColor = pageColor,
-                            onInsertShape = { shapeType ->
-                                haptics.success()
-                                mutate { n ->
-                                    n.copy(
-                                        shapes = n.shapes + ShapeData(
-                                            type = shapeType,
-                                            colorHex = brushColor.toHexString(),
-                                            strokePx = brushSizePx.toDouble().coerceIn(2.0, 10.0),
-                                            pageIndex = pagerState.currentPage
-                                        )
+            // --- Clean Material 3 Bottom Dock (Camera, Brush, Checklist, Insert, Text Format) ---
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnimatedVisibility(visible = isDrawMode && showSizeSlider) {
+                    BrushSizeSlider3D(
+                        sizePx = brushSizePx,
+                        pageColor = pageColor,
+                        accentColor = brushColor,
+                        onSizeChange = { brushSizePx = it }
+                    )
+                }
+                AnimatedVisibility(visible = isDrawMode && showShapePicker) {
+                    ShapePickerStrip(
+                        accentColor = brushColor,
+                        pageColor = pageColor,
+                        onInsertShape = { shapeType ->
+                            haptics.success()
+                            mutate { n ->
+                                n.copy(
+                                    shapes = n.shapes + ShapeData(
+                                        type = shapeType,
+                                        colorHex = brushColor.toHexString(),
+                                        strokePx = brushSizePx.toDouble().coerceIn(2.0, 10.0),
+                                        pageIndex = pagerState.currentPage
                                     )
-                                }
-                            }
-                        )
-                    }
-                    FrostedGlassContainer(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        tintColor = toolbarGlass,
-                        borderColor = ink.copy(alpha = 0.2f)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("pen", "fountain", "marker", "pencil", "highlighter", "eraser").forEach { tip ->
-                                val selected = brushTip == tip
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (selected) ink else Color.Transparent)
-                                        .clickable {
-                                            haptics.tick()
-                                            brushTip = tip
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        tip.replaceFirstChar { it.uppercase() },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) pageColor else ink
-                                    )
-                                }
-                            }
-                            // Size 3D knob toggle
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(if (showSizeSlider) ink else ink.copy(alpha = 0.12f))
-                                    .clickable {
-                                        haptics.tick()
-                                        showSizeSlider = !showSizeSlider
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("${brushSizePx.toInt()}", style = MaterialTheme.typography.labelSmall, color = if (showSizeSlider) pageColor else ink)
-                            }
-                            // Color wheel dot
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(brushColor)
-                                    .border(2.dp, ink, CircleShape)
-                                    .clickable { showBrushColorWheel = true }
-                            )
-                            IconButton(onClick = { showRuler = !showRuler }) {
-                                Icon(Icons.Rounded.Straighten, contentDescription = "Toggle ruler", tint = if (showRuler) CoralTerracotta else ink)
-                            }
-                            IconButton(onClick = { showShapePicker = !showShapePicker }) {
-                                Icon(Icons.Rounded.Category, contentDescription = "Toggle shapes", tint = if (showShapePicker) CoralTerracotta else ink)
-                            }
-                            IconButton(onClick = {
-                                if (draft.strokes.isNotEmpty()) {
-                                    mutate { it.copy(strokes = it.strokes.dropLast(1)) }
-                                    haptics.tap()
-                                }
-                            }) {
-                                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo stroke", tint = ink)
+                                )
                             }
                         }
-                    }
+                    )
                 }
-            }
 
-            // --- Dark Rounded Formatting Bar (Screen 3 exact aesthetic!) ---
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding(),
-                color = KeyboardBarSurface,
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-            ) {
-                Row(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .navigationBarsPadding(),
+                    color = KeyboardBarSurface,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    tonalElevation = 2.dp
                 ) {
-                    // Aa Font Family cycle
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF262626))
-                            .clickable {
-                                haptics.tick()
-                                activeFontStyle = when (activeFontStyle) {
-                                    "sans" -> "serif"
-                                    "serif" -> "mono"
-                                    else -> "sans"
+                    when (bottomMode) {
+                        EditorBottomMode.TOOLS -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // Inline Insert toggle (no extra modal popup!)
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.Add,
+                                        contentDescription = "Insert options",
+                                        onClick = { bottomMode = EditorBottomMode.INSERT },
+                                        containerColor = Color(0xFFFFFFFF),
+                                        iconColor = Color(0xFF141416),
+                                        borderColor = Color.Transparent,
+                                        visualSize = 42.dp,
+                                        iconSize = 22.dp,
+                                        testTag = "editor_insert_plus"
+                                    )
+                                    // Camera / Photo Picker
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.CameraAlt,
+                                        contentDescription = "Add photos",
+                                        onClick = {
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        containerColor = Color(0xFF26262C),
+                                        iconColor = Color.White,
+                                        borderColor = Color.Transparent,
+                                        visualSize = 42.dp,
+                                        iconSize = 20.dp,
+                                        testTag = "editor_camera_button"
+                                    )
+                                    // Brush / Scribble Mode
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.Brush,
+                                        contentDescription = "Open drawing tools",
+                                        onClick = { bottomMode = EditorBottomMode.DRAW },
+                                        containerColor = Color(0xFF26262C),
+                                        iconColor = Color.White,
+                                        borderColor = Color.Transparent,
+                                        visualSize = 42.dp,
+                                        iconSize = 20.dp,
+                                        testTag = "editor_draw_toggle"
+                                    )
+                                    // To-do / Checklist
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.FormatListBulleted,
+                                        contentDescription = "Add checklist item",
+                                        onClick = { showAddTaskDialog = true },
+                                        containerColor = Color(0xFF26262C),
+                                        iconColor = Color.White,
+                                        borderColor = Color.Transparent,
+                                        visualSize = 42.dp,
+                                        iconSize = 20.dp,
+                                        testTag = "editor_checklist_button"
+                                    )
                                 }
-                                mutate { n -> n.copy(blocks = n.blocks.map { it.copy(fontStyle = activeFontStyle) }) }
+
+                                // Aa Formatting toggle pill
+                                IosPillButton(
+                                    text = "Aa",
+                                    onClick = { bottomMode = EditorBottomMode.FORMAT },
+                                    containerColor = Color(0xFF26262C),
+                                    contentColor = Color.White,
+                                    testTag = "editor_format_toggle"
+                                )
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = when (activeFontStyle) { "serif" -> "Aa*"; "mono" -> "Aa_"; else -> "Aa" },
-                            color = Color.White,
-                            fontFamily = editorFontFamily(activeFontStyle),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    // Bold / Italic
-                    IconButton(onClick = {
-                        haptics.tick()
-                        activeBold = !activeBold
-                        mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(bold = activeBold) else it }) }
-                    }) {
-                        Icon(Icons.Rounded.FormatBold, contentDescription = "Bold", tint = if (activeBold) SolarYellow else Color.White)
-                    }
-                    IconButton(onClick = {
-                        haptics.tick()
-                        activeItalic = !activeItalic
-                        mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(italic = activeItalic) else it }) }
-                    }) {
-                        Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic", tint = if (activeItalic) SolarYellow else Color.White)
-                    }
-                    // Page Color Swatch Circle (opens HSV color wheel!)
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(pageColor)
-                            .border(2.dp, SolarYellow, CircleShape)
-                            .clickable {
-                                haptics.tap()
-                                showPageColorWheel = true
+                        }
+
+                        EditorBottomMode.DRAW -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("pen", "fountain", "marker", "pencil", "highlighter", "eraser").forEach { tip ->
+                                        val selected = brushTip == tip
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (selected) Color.White else Color(0xFF26262C))
+                                                .clickable {
+                                                    haptics.tick()
+                                                    brushTip = tip
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                tip.replaceFirstChar { it.uppercase() },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                color = if (selected) Color(0xFF141416) else Color.White
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(if (showSizeSlider) Color.White else Color(0xFF26262C))
+                                            .clickable {
+                                                haptics.tick()
+                                                showSizeSlider = !showSizeSlider
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("${brushSizePx.toInt()}", style = MaterialTheme.typography.labelSmall, color = if (showSizeSlider) Color(0xFF141416) else Color.White)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(brushColor)
+                                            .border(2.dp, Color.White, CircleShape)
+                                            .clickable { showBrushColorWheel = true }
+                                    )
+                                    IconButton(onClick = { showRuler = !showRuler }) {
+                                        Icon(Icons.Rounded.Straighten, contentDescription = "Toggle ruler", tint = if (showRuler) CoralTerracotta else Color.White)
+                                    }
+                                    IconButton(onClick = { showShapePicker = !showShapePicker }) {
+                                        Icon(Icons.Rounded.Category, contentDescription = "Toggle shapes", tint = if (showShapePicker) CoralTerracotta else Color.White)
+                                    }
+                                    IconButton(onClick = {
+                                        if (draft.strokes.isNotEmpty()) {
+                                            mutate { it.copy(strokes = it.strokes.dropLast(1)) }
+                                            haptics.tap()
+                                        }
+                                    }) {
+                                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo stroke", tint = Color.White)
+                                    }
+                                }
+
+                                // Always-visible Done button so scribble/pen bar can ALWAYS be dismissed immediately
+                                IosPillButton(
+                                    text = "Done",
+                                    onClick = {
+                                        showSizeSlider = false
+                                        showShapePicker = false
+                                        showRuler = false
+                                        bottomMode = EditorBottomMode.TOOLS
+                                    },
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF141416),
+                                    testTag = "editor_draw_done"
+                                )
                             }
-                    )
-                    // Alignment Toggle
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF262626))
-                            .clickable {
-                                haptics.tick()
-                                activeAlign = when (activeAlign) {
-                                    "left" -> "center"
-                                    "center" -> "justify"
-                                    else -> "left"
+                        }
+
+                        EditorBottomMode.INSERT -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val insertItems = listOf(
+                                        Triple("Heading", Icons.Rounded.Title) {
+                                            mutate { it.copy(blocks = it.blocks + NoteBlock(type = "heading", text = "New Heading", bold = true, fontSize = 20, pageIndex = pagerState.currentPage)) }
+                                        },
+                                        Triple("Text", Icons.AutoMirrored.Rounded.AlignHorizontalLeft) {
+                                            mutate { it.copy(blocks = it.blocks + NoteBlock(type = "paragraph", text = "", fontStyle = activeFontStyle, fontSize = activeFontSize, pageIndex = pagerState.currentPage)) }
+                                        },
+                                        Triple("Checklist", Icons.Rounded.Checklist) { showAddTaskDialog = true },
+                                        Triple("Divider", Icons.Rounded.HorizontalRule) {
+                                            mutate { it.copy(blocks = it.blocks + NoteBlock(type = "divider", pageIndex = pagerState.currentPage)) }
+                                        },
+                                        Triple("Voice", Icons.Rounded.Mic) { onOpenVoiceSheet() },
+                                        Triple("Reminder", Icons.Rounded.Alarm) {
+                                            mutate { it.copy(blocks = it.blocks + NoteBlock(type = "reminder", reminderLabel = "Follow up tomorrow", reminderEpochMs = System.currentTimeMillis() + 86_400_000L, pageIndex = pagerState.currentPage)) }
+                                        },
+                                        Triple("Timer", Icons.Rounded.Timer) {
+                                            mutate { it.copy(blocks = it.blocks + NoteBlock(type = "timer", timerDurationSec = 300L, pageIndex = pagerState.currentPage)) }
+                                        },
+                                        Triple("AI Summary", Icons.Rounded.AutoAwesome) { onSummarizeWithAi(draft) }
+                                    )
+                                    insertItems.forEach { (label, icon, action) ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color(0xFF26262C),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    haptics.tap()
+                                                    action()
+                                                    bottomMode = EditorBottomMode.TOOLS
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(icon, contentDescription = null, tint = SolarYellow, modifier = Modifier.size(16.dp))
+                                                Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                            }
+                                        }
+                                    }
                                 }
-                                mutate { n -> n.copy(blocks = n.blocks.map { it.copy(align = activeAlign) }) }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            when (activeAlign) {
-                                "center" -> Icons.Rounded.FormatAlignCenter
-                                "justify" -> Icons.Rounded.FormatAlignJustify
-                                else -> Icons.AutoMirrored.Rounded.FormatAlignLeft
-                            },
-                            contentDescription = "Alignment",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    // Font Size Stepper (14 / 16 / 18 / 22)
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF262626))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        listOf(14, 16, 18, 22).forEach { sz ->
-                            Text(
-                                text = "$sz",
-                                color = if (activeFontSize == sz) SolarYellow else Color(0xFF7B7B85),
-                                fontSize = if (activeFontSize == sz) 16.sp else 13.sp,
-                                fontWeight = if (activeFontSize == sz) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.clickable {
-                                    haptics.tick()
-                                    activeFontSize = sz
-                                    mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(fontSize = sz) else it }) }
+                                IconButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        bottomMode = EditorBottomMode.TOOLS
+                                    },
+                                    modifier = Modifier.testTag("editor_insert_close")
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close insert bar", tint = Color.White)
                                 }
-                            )
+                            }
+                        }
+
+                        EditorBottomMode.FORMAT -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF26262C))
+                                            .clickable {
+                                                haptics.tick()
+                                                activeFontStyle = when (activeFontStyle) {
+                                                    "sans" -> "serif"
+                                                    "serif" -> "mono"
+                                                    else -> "sans"
+                                                }
+                                                mutate { n -> n.copy(blocks = n.blocks.map { it.copy(fontStyle = activeFontStyle) }) }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = when (activeFontStyle) { "serif" -> "Aa*"; "mono" -> "Aa_"; else -> "Aa" },
+                                            color = Color.White,
+                                            fontFamily = editorFontFamily(activeFontStyle),
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        haptics.tick()
+                                        activeBold = !activeBold
+                                        mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(bold = activeBold) else it }) }
+                                    }) {
+                                        Icon(Icons.Rounded.FormatBold, contentDescription = "Bold", tint = if (activeBold) SolarYellow else Color.White)
+                                    }
+                                    IconButton(onClick = {
+                                        haptics.tick()
+                                        activeItalic = !activeItalic
+                                        mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(italic = activeItalic) else it }) }
+                                    }) {
+                                        Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic", tint = if (activeItalic) SolarYellow else Color.White)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(pageColor)
+                                            .border(2.dp, SolarYellow, CircleShape)
+                                            .clickable {
+                                                haptics.tap()
+                                                showPageColorWheel = true
+                                            }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF26262C))
+                                            .clickable {
+                                                haptics.tick()
+                                                activeAlign = when (activeAlign) {
+                                                    "left" -> "center"
+                                                    "center" -> "justify"
+                                                    else -> "left"
+                                                }
+                                                mutate { n -> n.copy(blocks = n.blocks.map { it.copy(align = activeAlign) }) }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            when (activeAlign) {
+                                                "center" -> Icons.Rounded.FormatAlignCenter
+                                                "justify" -> Icons.Rounded.FormatAlignJustify
+                                                else -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+                                            },
+                                            contentDescription = "Alignment",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF26262C))
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        listOf(14, 16, 18, 22).forEach { sz ->
+                                            Text(
+                                                text = "$sz",
+                                                color = if (activeFontSize == sz) SolarYellow else Color(0xFF7B7B85),
+                                                fontSize = if (activeFontSize == sz) 16.sp else 13.sp,
+                                                fontWeight = if (activeFontSize == sz) FontWeight.Bold else FontWeight.Normal,
+                                                modifier = Modifier.clickable {
+                                                    haptics.tick()
+                                                    activeFontSize = sz
+                                                    mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(fontSize = sz) else it }) }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                IosPillButton(
+                                    text = "Done",
+                                    onClick = { bottomMode = EditorBottomMode.TOOLS },
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF141416),
+                                    testTag = "editor_format_done"
+                                )
+                            }
                         }
                     }
                 }
@@ -1215,61 +1360,6 @@ fun NoteEditorScreen(
             },
             dismissButton = { TextButton(onClick = { showAddTaskDialog = false }) { Text("Cancel") } }
         )
-    }
-
-    if (showInsertSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showInsertSheet = false },
-            containerColor = Color(0xFF141418),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Insert Block", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                val insertItems = listOf(
-                    Triple("Heading", Icons.Rounded.Title) {
-                        mutate { it.copy(blocks = it.blocks + NoteBlock(type = "heading", text = "New Heading", bold = true, fontSize = 20, pageIndex = pagerState.currentPage)) }
-                    },
-                    Triple("Paragraph", Icons.AutoMirrored.Rounded.AlignHorizontalLeft) {
-                        mutate { it.copy(blocks = it.blocks + NoteBlock(type = "paragraph", text = "", fontStyle = activeFontStyle, fontSize = activeFontSize, pageIndex = pagerState.currentPage)) }
-                    },
-                    Triple("Checklist Item", Icons.Rounded.Checklist) { showAddTaskDialog = true },
-                    Triple("Divider Line", Icons.Rounded.HorizontalRule) {
-                        mutate { it.copy(blocks = it.blocks + NoteBlock(type = "divider", pageIndex = pagerState.currentPage)) }
-                    },
-                    Triple("Voice Memo + Equalizer", Icons.Rounded.Mic) { onOpenVoiceSheet() },
-                    Triple("Reminder Widget", Icons.Rounded.Alarm) {
-                        mutate { it.copy(blocks = it.blocks + NoteBlock(type = "reminder", reminderLabel = "Follow up tomorrow", reminderEpochMs = System.currentTimeMillis() + 86_400_000L, pageIndex = pagerState.currentPage)) }
-                    },
-                    Triple("Focus Timer Widget (5m)", Icons.Rounded.Timer) {
-                        mutate { it.copy(blocks = it.blocks + NoteBlock(type = "timer", timerDurationSec = 300L, pageIndex = pagerState.currentPage)) }
-                    },
-                    Triple("AI Summarize Note", Icons.Rounded.AutoAwesome) { onSummarizeWithAi(draft) }
-                )
-                insertItems.forEach { (label, icon, action) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF1E1E26))
-                            .clickable {
-                                showInsertSheet = false
-                                haptics.tap()
-                                action()
-                            }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(icon, contentDescription = null, tint = SolarYellow)
-                        Text(label, color = Color.White, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-            }
-        }
     }
 
     if (aiSummaryResult != null) {
