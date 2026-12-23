@@ -81,7 +81,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -126,11 +125,13 @@ import com.example.data.NoteDocument
 import com.example.data.ShapeData
 import com.example.data.StrokeData
 import com.example.data.StrokePoint
+import com.example.ui.components.AnimatedIconButton
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.BrushSizeSlider3D
 import com.example.ui.components.CircleIconActionButton
 import com.example.ui.components.ColorWheelDialog
 import com.example.ui.components.GradientStatusBarScrim
+import com.example.ui.components.IconAnimStyle
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.InteractiveRulerOverlay
 import com.example.ui.components.IosPillButton
@@ -321,6 +322,7 @@ fun NoteEditorScreen(
                     visualSize = 40.dp,
                     iconSize = 20.dp,
                     useGlass = false,
+                    iconAnimStyle = IconAnimStyle.BOUNCE,
                     testTag = "editor_back_button"
                 )
 
@@ -377,23 +379,21 @@ fun NoteEditorScreen(
                     testTag = "editor_save_button"
                 )
 
-                // Visible Delete button on every note
-                IconButton(
+                // Visible Delete button on every note (animated shake!)
+                AnimatedIconButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete note",
                     onClick = {
                         haptics.snapDelete()
                         onDeleteWithSnap(draft)
                     },
+                    tint = CoralTerracotta,
+                    iconSize = 21.dp,
+                    animStyle = IconAnimStyle.SHAKE,
                     modifier = Modifier.testTag("editor_delete_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete note",
-                        tint = CoralTerracotta,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+                )
 
-                // Share icon (the ONLY Liquid Glass element inside the editor)
+                // Share icon (the ONLY frosted glass element inside the editor)
                 CircleIconActionButton(
                     icon = Icons.Rounded.IosShare,
                     contentDescription = "Share note",
@@ -404,16 +404,21 @@ fun NoteEditorScreen(
                     visualSize = 40.dp,
                     iconSize = 18.dp,
                     useGlass = true,
+                    iconAnimStyle = IconAnimStyle.PULSE,
                     testTag = "editor_share_button"
                 )
 
                 Box {
-                    IconButton(onClick = {
-                        haptics.tap()
-                        showMoreMenu = true
-                    }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "More options", tint = ink)
-                    }
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.MoreVert,
+                        contentDescription = "More options",
+                        onClick = {
+                            haptics.tap()
+                            showMoreMenu = true
+                        },
+                        tint = ink,
+                        animStyle = IconAnimStyle.ROTATE
+                    )
                     DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                         DropdownMenuItem(
                             text = { Text(if (draft.important) "Remove Important" else "Mark Important") },
@@ -642,32 +647,60 @@ fun NoteEditorScreen(
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                IconButton(onClick = {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
-                                                    mutate { n -> n.copy(blocks = n.blocks.filterNot { it.id == block.id }) }
-                                                    focusedHighlightBlockId = null
-                                                    haptics.tap()
-                                                }) { Icon(Icons.Rounded.ContentCut, contentDescription = "Cut", tint = ink, modifier = Modifier.size(18.dp)) }
-                                                IconButton(onClick = {
-                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
-                                                    haptics.tap()
-                                                }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = ink, modifier = Modifier.size(18.dp)) }
-                                                IconButton(onClick = {
-                                                    mutate { n -> n.copy(blocks = n.blocks + block.copy(id = UUID.randomUUID().toString())) }
-                                                    haptics.success()
-                                                }) { Icon(Icons.Rounded.ContentPaste, contentDescription = "Duplicate", tint = ink, modifier = Modifier.size(18.dp)) }
-                                                IconButton(onClick = {
-                                                    mutate { n ->
-                                                        n.copy(blocks = n.blocks.map {
-                                                            if (it.id == block.id) it.copy(
-                                                                highlightColorHex = if (it.highlightColorHex.isBlank()) "#FDE047" else ""
-                                                            ) else it
-                                                        })
+                                                AnimatedIconButton(
+                                                    icon = Icons.Rounded.ContentCut,
+                                                    contentDescription = "Cut",
+                                                    tint = ink,
+                                                    iconSize = 18.dp,
+                                                    animStyle = IconAnimStyle.ROTATE,
+                                                    onClick = {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                        cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
+                                                        mutate { n -> n.copy(blocks = n.blocks.filterNot { it.id == block.id }) }
+                                                        focusedHighlightBlockId = null
+                                                        haptics.tap()
                                                     }
-                                                    haptics.toggle()
-                                                }) { Icon(Icons.Rounded.FormatColorText, contentDescription = "Toggle highlight", tint = ink, modifier = Modifier.size(18.dp)) }
+                                                )
+                                                AnimatedIconButton(
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "Copy",
+                                                    tint = ink,
+                                                    iconSize = 18.dp,
+                                                    animStyle = IconAnimStyle.BOUNCE,
+                                                    onClick = {
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                        cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
+                                                        haptics.tap()
+                                                    }
+                                                )
+                                                AnimatedIconButton(
+                                                    icon = Icons.Rounded.ContentPaste,
+                                                    contentDescription = "Duplicate",
+                                                    tint = ink,
+                                                    iconSize = 18.dp,
+                                                    animStyle = IconAnimStyle.BOUNCE,
+                                                    onClick = {
+                                                        mutate { n -> n.copy(blocks = n.blocks + block.copy(id = UUID.randomUUID().toString())) }
+                                                        haptics.success()
+                                                    }
+                                                )
+                                                AnimatedIconButton(
+                                                    icon = Icons.Rounded.FormatColorText,
+                                                    contentDescription = "Toggle highlight",
+                                                    tint = ink,
+                                                    iconSize = 18.dp,
+                                                    animStyle = IconAnimStyle.PULSE,
+                                                    onClick = {
+                                                        mutate { n ->
+                                                            n.copy(blocks = n.blocks.map {
+                                                                if (it.id == block.id) it.copy(
+                                                                    highlightColorHex = if (it.highlightColorHex.isBlank()) "#FDE047" else ""
+                                                                ) else it
+                                                            })
+                                                        }
+                                                        haptics.toggle()
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -942,6 +975,7 @@ fun NoteEditorScreen(
                                         borderColor = Color.Transparent,
                                         visualSize = 42.dp,
                                         iconSize = 22.dp,
+                                        iconAnimStyle = IconAnimStyle.ROTATE,
                                         testTag = "editor_insert_plus"
                                     )
                                     // Camera / Photo Picker
@@ -956,6 +990,7 @@ fun NoteEditorScreen(
                                         borderColor = Color.Transparent,
                                         visualSize = 42.dp,
                                         iconSize = 20.dp,
+                                        iconAnimStyle = IconAnimStyle.BOUNCE,
                                         testTag = "editor_camera_button"
                                     )
                                     // Brush / Scribble Mode
@@ -968,6 +1003,7 @@ fun NoteEditorScreen(
                                         borderColor = Color.Transparent,
                                         visualSize = 42.dp,
                                         iconSize = 20.dp,
+                                        iconAnimStyle = IconAnimStyle.ROTATE,
                                         testTag = "editor_draw_toggle"
                                     )
                                     // To-do / Checklist
@@ -980,6 +1016,7 @@ fun NoteEditorScreen(
                                         borderColor = Color.Transparent,
                                         visualSize = 42.dp,
                                         iconSize = 20.dp,
+                                        iconAnimStyle = IconAnimStyle.BOUNCE,
                                         testTag = "editor_checklist_button"
                                     )
                                 }
@@ -1052,20 +1089,32 @@ fun NoteEditorScreen(
                                             .border(2.dp, Color.White, CircleShape)
                                             .clickable { showBrushColorWheel = true }
                                     )
-                                    IconButton(onClick = { showRuler = !showRuler }) {
-                                        Icon(Icons.Rounded.Straighten, contentDescription = "Toggle ruler", tint = if (showRuler) CoralTerracotta else Color.White)
-                                    }
-                                    IconButton(onClick = { showShapePicker = !showShapePicker }) {
-                                        Icon(Icons.Rounded.Category, contentDescription = "Toggle shapes", tint = if (showShapePicker) CoralTerracotta else Color.White)
-                                    }
-                                    IconButton(onClick = {
-                                        if (draft.strokes.isNotEmpty()) {
-                                            mutate { it.copy(strokes = it.strokes.dropLast(1)) }
-                                            haptics.tap()
+                                    AnimatedIconButton(
+                                        icon = Icons.Rounded.Straighten,
+                                        contentDescription = "Toggle ruler",
+                                        tint = if (showRuler) CoralTerracotta else Color.White,
+                                        animStyle = IconAnimStyle.BOUNCE,
+                                        onClick = { showRuler = !showRuler }
+                                    )
+                                    AnimatedIconButton(
+                                        icon = Icons.Rounded.Category,
+                                        contentDescription = "Toggle shapes",
+                                        tint = if (showShapePicker) CoralTerracotta else Color.White,
+                                        animStyle = IconAnimStyle.BOUNCE,
+                                        onClick = { showShapePicker = !showShapePicker }
+                                    )
+                                    AnimatedIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.Undo,
+                                        contentDescription = "Undo stroke",
+                                        tint = Color.White,
+                                        animStyle = IconAnimStyle.ROTATE,
+                                        onClick = {
+                                            if (draft.strokes.isNotEmpty()) {
+                                                mutate { it.copy(strokes = it.strokes.dropLast(1)) }
+                                                haptics.tap()
+                                            }
                                         }
-                                    }) {
-                                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo stroke", tint = Color.White)
-                                    }
+                                    )
                                 }
 
                                 // Always-visible Done button so scribble/pen bar can ALWAYS be dismissed immediately
@@ -1142,15 +1191,17 @@ fun NoteEditorScreen(
                                         }
                                     }
                                 }
-                                IconButton(
+                                AnimatedIconButton(
+                                    icon = Icons.Rounded.Close,
+                                    contentDescription = "Close insert bar",
+                                    tint = Color.White,
+                                    animStyle = IconAnimStyle.ROTATE,
                                     onClick = {
                                         haptics.tap()
                                         bottomMode = EditorBottomMode.TOOLS
                                     },
                                     modifier = Modifier.testTag("editor_insert_close")
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Close insert bar", tint = Color.White)
-                                }
+                                )
                             }
                         }
 
@@ -1191,20 +1242,28 @@ fun NoteEditorScreen(
                                             style = MaterialTheme.typography.titleMedium
                                         )
                                     }
-                                    IconButton(onClick = {
-                                        haptics.tick()
-                                        activeBold = !activeBold
-                                        mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(bold = activeBold) else it }) }
-                                    }) {
-                                        Icon(Icons.Rounded.FormatBold, contentDescription = "Bold", tint = if (activeBold) SolarYellow else Color.White)
-                                    }
-                                    IconButton(onClick = {
-                                        haptics.tick()
-                                        activeItalic = !activeItalic
-                                        mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(italic = activeItalic) else it }) }
-                                    }) {
-                                        Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic", tint = if (activeItalic) SolarYellow else Color.White)
-                                    }
+                                    AnimatedIconButton(
+                                        icon = Icons.Rounded.FormatBold,
+                                        contentDescription = "Bold",
+                                        tint = if (activeBold) SolarYellow else Color.White,
+                                        animStyle = IconAnimStyle.BOUNCE,
+                                        onClick = {
+                                            haptics.tick()
+                                            activeBold = !activeBold
+                                            mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(bold = activeBold) else it }) }
+                                        }
+                                    )
+                                    AnimatedIconButton(
+                                        icon = Icons.Rounded.FormatItalic,
+                                        contentDescription = "Italic",
+                                        tint = if (activeItalic) SolarYellow else Color.White,
+                                        animStyle = IconAnimStyle.BOUNCE,
+                                        onClick = {
+                                            haptics.tick()
+                                            activeItalic = !activeItalic
+                                            mutate { n -> n.copy(blocks = n.blocks.map { if (it.type == "paragraph") it.copy(italic = activeItalic) else it }) }
+                                        }
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()

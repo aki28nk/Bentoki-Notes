@@ -10,9 +10,19 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -265,6 +276,7 @@ fun VoiceRecorderSheet(
                     visualSize = 40.dp,
                     iconSize = 20.dp,
                     useGlass = false,
+                    iconAnimStyle = IconAnimStyle.BOUNCE,
                     testTag = "voice_back_button",
                     modifier = Modifier.align(Alignment.CenterStart)
                 )
@@ -355,31 +367,73 @@ fun VoiceRecorderSheet(
                 color = WarmCream
             )
 
-            // Minimalist iOS-inspired record/stop circle button
-            Surface(
-                onClick = {
-                    if (isRecording) {
-                        recognizer?.stopListening()
-                        isRecording = false
-                        haptics.tap()
-                    } else if (hasMicPermission) {
-                        startListening()
-                    } else {
-                        permLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                },
-                modifier = Modifier.size(66.dp).testTag("voice_record_toggle"),
-                shape = CircleShape,
-                color = if (isRecording) CoralTerracotta else Color.White,
-                contentColor = Color(0xFF141416),
-                border = BorderStroke(3.dp, if (isRecording) CoralTerracotta.copy(alpha = 0.3f) else Color(0x33FFFFFF))
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isRecording) "Stop recording" else "Start recording",
-                        modifier = Modifier.size(28.dp)
+            // Minimalist iOS-inspired record/stop circle button with animated pulse ring & spring press
+            val recInteraction = remember { MutableInteractionSource() }
+            val recPressed by recInteraction.collectIsPressedAsState()
+            val recScale by animateFloatAsState(
+                targetValue = if (recPressed) 0.88f else 1f,
+                animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+                label = "rec_btn_scale"
+            )
+            val pulseTransition = rememberInfiniteTransition(label = "rec_pulse")
+            val pulseScale by pulseTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.24f,
+                animationSpec = infiniteRepeatable(tween(950), RepeatMode.Reverse),
+                label = "rec_pulse_scale"
+            )
+            val pulseAlpha by pulseTransition.animateFloat(
+                initialValue = 0.42f,
+                targetValue = 0.08f,
+                animationSpec = infiniteRepeatable(tween(950), RepeatMode.Reverse),
+                label = "rec_pulse_alpha"
+            )
+
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(88.dp)) {
+                if (isRecording) {
+                    Box(
+                        modifier = Modifier
+                            .size(66.dp)
+                            .graphicsLayer {
+                                scaleX = pulseScale
+                                scaleY = pulseScale
+                                alpha = pulseAlpha
+                            }
+                            .background(CoralTerracotta, CircleShape)
                     )
+                }
+                Surface(
+                    onClick = {
+                        if (isRecording) {
+                            recognizer?.stopListening()
+                            isRecording = false
+                            haptics.tap()
+                        } else if (hasMicPermission) {
+                            startListening()
+                        } else {
+                            permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    interactionSource = recInteraction,
+                    modifier = Modifier
+                        .size(66.dp)
+                        .graphicsLayer {
+                            scaleX = recScale
+                            scaleY = recScale
+                        }
+                        .testTag("voice_record_toggle"),
+                    shape = CircleShape,
+                    color = if (isRecording) CoralTerracotta else Color.White,
+                    contentColor = Color(0xFF141416),
+                    border = BorderStroke(3.dp, if (isRecording) CoralTerracotta.copy(alpha = 0.35f) else Color(0x33FFFFFF))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isRecording) "Stop recording" else "Start recording",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
             }
 

@@ -1,11 +1,18 @@
 package com.example.ui.components
 
 import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,14 +30,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -42,6 +52,7 @@ import coil.compose.AsyncImage
 import com.example.util.HapticFeedbackManager
 import com.example.util.ImageStorageHelper
 import com.example.util.LocalHaptics
+import kotlinx.coroutines.launch
 import java.io.File
 
 data class LiquidGlassConfig(
@@ -53,13 +64,15 @@ data class LiquidGlassConfig(
 
 val LocalGlassConfig = compositionLocalOf { LiquidGlassConfig() }
 
+enum class IconAnimStyle { BOUNCE, ROTATE, PULSE, SHAKE }
+
 @Composable
 fun GradientStatusBarScrim(
     baseColor: Color,
     isDark: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val topAccent = if (isDark) Color(0xCC121216) else baseColor.copy(alpha = 0.94f)
+    val topAccent = if (isDark) Color(0xCC0A0A0D) else baseColor.copy(alpha = 0.94f)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -77,17 +90,17 @@ fun GradientStatusBarScrim(
 }
 
 /**
- * Tunable Liquid Glass container driven by [LocalGlassConfig].
- * Intended strictly for the Home floating dock (+ / Voice) and Shared icons.
+ * Simple, clean, flat frosted glass container (no heavy 3D bevels or complex glare).
+ * Driven smoothly by [LocalGlassConfig] preferences in Settings.
  */
 @Composable
 fun FrostedGlassContainer(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(999.dp),
-    tintColor: Color = Color(0xA61E1E24),
-    borderColor: Color = Color(0x47FFFFFF),
+    tintColor: Color = Color(0xCC1B1B20),
+    borderColor: Color = Color(0x2EFFFFFF),
     borderWidth: Dp = 1.dp,
-    elevation: Dp = 8.dp,
+    elevation: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glass = LocalGlassConfig.current
@@ -95,9 +108,7 @@ fun FrostedGlassContainer(
         Surface(
             modifier = modifier,
             shape = shape,
-            color = tintColor.copy(alpha = 0.94f),
-            tonalElevation = 2.dp,
-            shadowElevation = (elevation * 0.4f),
+            color = tintColor.copy(alpha = 0.95f),
             border = BorderStroke(borderWidth, borderColor.copy(alpha = 0.25f))
         ) {
             Box(content = content)
@@ -105,64 +116,37 @@ fun FrostedGlassContainer(
         return
     }
 
-    val effectiveAlpha = (1f - glass.transparency * 0.68f).coerceIn(0.22f, 0.92f)
-    val sheenAlpha = ((glass.blurDp / 28f) * 0.20f + 0.06f).coerceIn(0.05f, 0.28f)
-    val rimTop = (borderColor.alpha * (0.45f + glass.borderGlow * 1.15f)).coerceIn(0.10f, 0.95f)
-    val rimBottom = (borderColor.alpha * (0.15f + glass.borderGlow * 0.40f)).coerceIn(0.05f, 0.55f)
+    val effectiveAlpha = (1f - glass.transparency * 0.62f).coerceIn(0.22f, 0.90f)
+    val rimAlpha = (borderColor.alpha * (0.4f + glass.borderGlow * 0.85f)).coerceIn(0.08f, 0.60f)
     val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && glass.blurDp > 0.5f) {
-        Modifier.blur((glass.blurDp * 0.45f).dp)
+        Modifier.blur((glass.blurDp * 0.35f).dp)
     } else {
         Modifier
     }
 
     Box(
-        modifier = modifier
-            .shadow(
-                elevation = elevation,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.36f),
-                spotColor = Color.Black.copy(alpha = 0.46f)
-            )
-            .clip(shape)
+        modifier = modifier.clip(shape)
     ) {
-        // Dedicated frosted layer so inner icons/text always remain razor sharp
+        // Simple uniform frosted glass backing layer
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .then(blurModifier)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = sheenAlpha),
-                            tintColor.copy(alpha = effectiveAlpha),
-                            tintColor.copy(alpha = (effectiveAlpha * 0.80f).coerceAtLeast(0.18f))
-                        )
-                    )
-                )
+                .background(tintColor.copy(alpha = effectiveAlpha))
         )
-        // Specular liquid-glass rim & crisp foreground content
         Box(
-            modifier = Modifier
-                .border(
-                    BorderStroke(
-                        borderWidth,
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                borderColor.copy(alpha = rimTop),
-                                borderColor.copy(alpha = rimBottom)
-                            )
-                        )
-                    ),
-                    shape
-                ),
+            modifier = Modifier.border(
+                BorderStroke(borderWidth, borderColor.copy(alpha = rimAlpha)),
+                shape
+            ),
             content = content
         )
     }
 }
 
 /**
- * Circular action button with optional liquid glass mode (used ONLY for Shared buttons when useGlass = true).
- * Otherwise renders as a clean, crisp Material 3 tonal icon button.
+ * Tactile animated circular action button.
+ * Supports simple frosted glass (when useGlass = true) and spring-animated icon micro-interactions.
  */
 @Composable
 fun CircleIconActionButton(
@@ -170,69 +154,162 @@ fun CircleIconActionButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = Color(0x99202026),
+    containerColor: Color = Color(0xFF1F1F26),
     iconColor: Color = Color.White,
-    borderColor: Color = Color(0x42FFFFFF),
+    borderColor: Color = Color(0x28FFFFFF),
     visualSize: Dp = 44.dp,
     iconSize: Dp = 20.dp,
     useGlass: Boolean = false,
+    iconAnimStyle: IconAnimStyle = IconAnimStyle.BOUNCE,
     testTag: String? = null
 ) {
     val haptics: HapticFeedbackManager = LocalHaptics.current
     val glass = LocalGlassConfig.current
+    val scope = rememberCoroutineScope()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val trigger = remember { Animatable(0f) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "circle_press_scale"
+    )
+
     val applyGlass = useGlass && glass.enabled
-
-    val bgBrush = if (applyGlass) {
-        val effAlpha = (1f - glass.transparency * 0.65f).coerceIn(0.24f, 0.90f)
-        val sheen = ((glass.blurDp / 28f) * 0.22f + 0.08f).coerceIn(0.06f, 0.30f)
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = sheen),
-                containerColor.copy(alpha = effAlpha),
-                containerColor.copy(alpha = (effAlpha * 0.82f).coerceAtLeast(0.18f))
-            )
-        )
-    } else {
-        Brush.verticalGradient(listOf(containerColor, containerColor))
-    }
-
-    val effectiveBorder = if (applyGlass) {
-        val topA = (borderColor.alpha * (0.45f + glass.borderGlow * 1.1f)).coerceIn(0.12f, 0.92f)
-        val botA = (borderColor.alpha * (0.16f + glass.borderGlow * 0.38f)).coerceIn(0.06f, 0.50f)
-        BorderStroke(
-            1.dp,
-            Brush.verticalGradient(listOf(borderColor.copy(alpha = topA), borderColor.copy(alpha = botA)))
-        )
-    } else {
-        BorderStroke(1.dp, borderColor.copy(alpha = borderColor.alpha.coerceAtMost(0.28f)))
-    }
+    val effAlpha = if (applyGlass) (1f - glass.transparency * 0.58f).coerceIn(0.24f, 0.86f) else containerColor.alpha
+    val bgColor = if (applyGlass) containerColor.copy(alpha = effAlpha) else containerColor
+    val effBorderAlpha = if (applyGlass) (borderColor.alpha * (0.4f + glass.borderGlow * 0.8f)).coerceIn(0.1f, 0.55f) else borderColor.alpha.coerceAtMost(0.28f)
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .size(visualSize)
             .clip(CircleShape)
-            .background(bgBrush)
-            .border(effectiveBorder, CircleShape)
+            .background(bgColor)
+            .border(BorderStroke(1.dp, borderColor.copy(alpha = effBorderAlpha)), CircleShape)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .clickable {
-                haptics.tap()
-                onClick()
-            },
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = {
+                    haptics.tap()
+                    scope.launch {
+                        trigger.snapTo(1f)
+                        trigger.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+                    }
+                    onClick()
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = iconColor,
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer {
+                    val v = trigger.value
+                    when (iconAnimStyle) {
+                        IconAnimStyle.BOUNCE -> {
+                            scaleX = 1f + v * 0.22f
+                            scaleY = 1f + v * 0.22f
+                        }
+                        IconAnimStyle.ROTATE -> rotationZ = v * 28f
+                        IconAnimStyle.PULSE -> {
+                            scaleX = 1f + v * 0.28f
+                            scaleY = 1f + v * 0.28f
+                        }
+                        IconAnimStyle.SHAKE -> {
+                            rotationZ = kotlin.math.sin(v * Math.PI * 3).toFloat() * 14f
+                        }
+                    }
+                }
+        )
+    }
+}
+
+/**
+ * Drop-in animated IconButton with spring press scale + micro-animation on every tap.
+ */
+@Composable
+fun AnimatedIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    iconSize: Dp = 21.dp,
+    animStyle: IconAnimStyle = IconAnimStyle.BOUNCE,
+    enabled: Boolean = true
+) {
+    val scope = rememberCoroutineScope()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val trigger = remember { Animatable(0f) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.82f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "anim_icon_press"
+    )
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true, radius = 22.dp),
+                onClick = {
+                    scope.launch {
+                        trigger.snapTo(1f)
+                        trigger.animateTo(0f, tween(340))
+                    }
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else tint.copy(alpha = 0.4f),
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    val v = trigger.value
+                    when (animStyle) {
+                        IconAnimStyle.BOUNCE -> {
+                            scaleX *= (1f + v * 0.24f)
+                            scaleY *= (1f + v * 0.24f)
+                        }
+                        IconAnimStyle.ROTATE -> rotationZ = v * 32f
+                        IconAnimStyle.PULSE -> {
+                            scaleX *= (1f + v * 0.30f)
+                            scaleY *= (1f + v * 0.30f)
+                        }
+                        IconAnimStyle.SHAKE -> {
+                            rotationZ = kotlin.math.sin(v * Math.PI * 4).toFloat() * 16f
+                        }
+                    }
+                }
         )
     }
 }
 
 /**
  * Minimalist Apple iOS-style capsule text action button (e.g., "Save", "Done", "Reset").
- * Always reserves a 48.dp minimum touch target around a crisp compact pill.
+ * Includes tactile spring press feedback and reserves a 48.dp minimum touch target.
  */
 @Composable
 fun IosPillButton(
@@ -246,15 +323,31 @@ fun IosPillButton(
     testTag: String? = null
 ) {
     val haptics = LocalHaptics.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "ios_pill_press"
+    )
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clip(CircleShape)
-            .clickable(enabled = enabled) {
-                haptics.tap()
-                onClick()
-            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
             .padding(horizontal = 2.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {

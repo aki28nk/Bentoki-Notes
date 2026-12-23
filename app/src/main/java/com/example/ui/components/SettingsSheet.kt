@@ -39,7 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -160,6 +159,7 @@ fun SettingsSheet(
                     visualSize = 40.dp,
                     iconSize = 20.dp,
                     useGlass = false,
+                    iconAnimStyle = IconAnimStyle.BOUNCE,
                     testTag = "settings_back_button"
                 )
                 Text("Settings & Profile", style = MaterialTheme.typography.headlineMedium, color = Color.White)
@@ -332,7 +332,7 @@ fun SettingsSheet(
                 }
             }
 
-            // Liquid Glass Effects tuning card (applies strictly to Home +/Voice dock & Shared icons)
+            // Frosted Glass Effects tuning card (applies strictly to Home +/Voice dock & Share icons)
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = Color(0xFF1D1D24),
@@ -352,8 +352,8 @@ fun SettingsSheet(
                         ) {
                             Icon(Icons.Rounded.BlurOn, contentDescription = null, tint = Color(0xFFB3D9FF))
                             Column {
-                                Text("Liquid Glass Effects", color = Color.White, style = MaterialTheme.typography.bodyLarge)
-                                Text("Applies to Home +/Voice & Share icons", color = Color(0xFF9C9CA8), style = MaterialTheme.typography.labelSmall)
+                                Text("Frosted Glass Effects", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                                Text("Simple frost on Home +/Voice & Share icons", color = Color(0xFF9C9CA8), style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         Switch(
@@ -419,7 +419,7 @@ fun SettingsSheet(
 
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Blur & Frost", color = WarmCream, style = MaterialTheme.typography.labelLarge)
+                                Text("Blur", color = WarmCream, style = MaterialTheme.typography.labelLarge)
                                 Text("${preferences.glassBlur.roundToInt()} dp", color = SolarYellow, style = MaterialTheme.typography.labelMedium)
                             }
                             Slider(
@@ -433,7 +433,7 @@ fun SettingsSheet(
 
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Edge Specular Glow", color = WarmCream, style = MaterialTheme.typography.labelLarge)
+                                Text("Border", color = WarmCream, style = MaterialTheme.typography.labelLarge)
                                 Text("${(preferences.glassBorderGlow * 100).roundToInt()}%", color = SolarYellow, style = MaterialTheme.typography.labelMedium)
                             }
                             Slider(
@@ -562,12 +562,20 @@ fun SettingsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(n.title.ifBlank { "Untitled" }, color = Color.White, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { onRestoreNote(n.id) }) {
-                            Icon(Icons.Rounded.RestoreFromTrash, contentDescription = "Restore", tint = SageGreen)
-                        }
-                        IconButton(onClick = { onDeleteForever(n.id) }) {
-                            Icon(Icons.Rounded.DeleteForever, contentDescription = "Delete forever", tint = CoralTerracotta)
-                        }
+                        AnimatedIconButton(
+                            icon = Icons.Rounded.RestoreFromTrash,
+                            contentDescription = "Restore",
+                            onClick = { onRestoreNote(n.id) },
+                            tint = SageGreen,
+                            animStyle = IconAnimStyle.BOUNCE
+                        )
+                        AnimatedIconButton(
+                            icon = Icons.Rounded.DeleteForever,
+                            contentDescription = "Delete forever",
+                            onClick = { onDeleteForever(n.id) },
+                            tint = CoralTerracotta,
+                            animStyle = IconAnimStyle.SHAKE
+                        )
                     }
                 }
             }

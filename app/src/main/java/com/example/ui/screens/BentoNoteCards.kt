@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -8,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,11 +42,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -419,21 +431,47 @@ private fun HeartBadgeButton(
     ink: Color,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val popScale = remember { Animatable(1f) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.82f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "heart_press_scale"
+    )
+    LaunchedEffect(favorite) {
+        popScale.snapTo(if (favorite) 1.38f else 0.84f)
+        popScale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium))
+    }
+
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .size(32.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.22f))
             .border(BorderStroke(1.dp, ink.copy(alpha = 0.22f)), CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             contentDescription = if (favorite) "Unfavorite" else "Favorite",
             tint = if (favorite) ink else ink.copy(alpha = 0.85f),
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier
+                .size(15.dp)
+                .graphicsLayer {
+                    scaleX = popScale.value
+                    scaleY = popScale.value
+                }
         )
     }
 }
@@ -446,22 +484,50 @@ private fun DeleteBadgeButton(
     containerColor: Color = Color.White,
     containerAlpha: Float = 0.18f
 ) {
+    val scope = rememberCoroutineScope()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val shake = remember { Animatable(0f) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.82f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "delete_press_scale"
+    )
+
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .size(32.dp)
             .clip(CircleShape)
             .background(containerColor.copy(alpha = containerAlpha))
             .border(BorderStroke(1.dp, ink.copy(alpha = 0.24f)), CircleShape)
             .testTag(testTag)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = {
+                    scope.launch {
+                        shake.snapTo(1f)
+                        shake.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessLow))
+                    }
+                    onClick()
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Rounded.DeleteOutline,
             contentDescription = "Delete note",
             tint = ink.copy(alpha = 0.90f),
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier
+                .size(15.dp)
+                .graphicsLayer {
+                    rotationZ = kotlin.math.sin(shake.value * Math.PI * 3).toFloat() * 14f
+                }
         )
     }
 }

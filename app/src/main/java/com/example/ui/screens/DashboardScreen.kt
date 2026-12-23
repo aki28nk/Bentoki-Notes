@@ -2,17 +2,23 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +39,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -63,21 +70,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
+import kotlinx.coroutines.launch
 import com.example.data.AppPreferences
 import com.example.data.ChecklistItem
 import com.example.data.NoteCategory
@@ -85,14 +99,15 @@ import com.example.data.NoteDocument
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.DeletedToastItem
+import com.example.ui.components.AnimatedIconButton
 import com.example.ui.components.AvatarCircle
 import com.example.ui.components.CircleIconActionButton
 import com.example.ui.components.GradientStatusBarScrim
+import com.example.ui.components.IconAnimStyle
 import com.example.ui.components.InnovativeFloatingDock
 import com.example.ui.components.MiniTrashUndoBar
 import com.example.ui.components.ThanosSnapOverlay
 import com.example.ui.theme.CoralTerracotta
-import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LightBorder
 import com.example.ui.theme.LightCanvas
 import com.example.ui.theme.LightElevated
@@ -145,10 +160,19 @@ fun DashboardScreen(
     val onCanvas = if (isDark) Color.White else Color(0xFF141414)
     val mutedText = if (isDark) ObsidianMutedText else Color(0xFF6E6856)
 
+    val scope = rememberCoroutineScope()
     var showRightMenuDrawer by remember { mutableStateOf(false) }
     var showLeftNotesDrawer by remember { mutableStateOf(false) }
     var showCreatePicker by remember { mutableStateOf(false) }
     var dragAccum by remember { mutableFloatStateOf(0f) }
+    val menuSpin = remember { Animatable(0f) }
+    val menuInteraction = remember { MutableInteractionSource() }
+    val menuPressed by menuInteraction.collectIsPressedAsState()
+    val menuScale by animateFloatAsState(
+        targetValue = if (menuPressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "menu_btn_scale"
+    )
 
     // Proper BackHandler hierarchy (fixes back-exit issue #15!)
     BackHandler(enabled = showRightMenuDrawer || showLeftNotesDrawer || showCreatePicker || activeCollectionId != null) {
@@ -204,28 +228,24 @@ fun DashboardScreen(
                 )
             }
     ) {
-        // Subtle centered Bentoki Notes logo + name watermark in the background
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .alpha(if (isDark) 0.08f else 0.06f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_launcher_moonship),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(132.dp)
-                    .clip(CircleShape)
-            )
-            Text(
-                text = "BENTOKI NOTES",
-                fontFamily = JetBrainsMono,
-                fontSize = 14.sp,
-                letterSpacing = 4.sp,
-                color = onCanvas
-            )
+        // Ultra-subtle dotted grid background (no logo watermark) matching reference
+        val dotColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.065f)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val spacing = 24.dp.toPx()
+            val radius = 1.25.dp.toPx()
+            var y = spacing * 0.5f
+            while (y < size.height) {
+                var x = spacing * 0.5f
+                while (x < size.width) {
+                    drawCircle(
+                        color = dotColor,
+                        radius = radius,
+                        center = Offset(x, y)
+                    )
+                    x += spacing
+                }
+                y += spacing
+            }
         }
 
         Column(
@@ -233,11 +253,11 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Top Header ("My\nNotes" + [Bentoki Notes brand pill] [Social] [:: Menu])
+            // Clean Header ("My\nNotes" + [Frosted Social] [Rounded-square :: Menu])
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 22.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+                    .padding(start = 22.dp, end = 20.dp, top = 16.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
@@ -251,9 +271,10 @@ fun DashboardScreen(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back to all notes",
                             onClick = { onOpenCollection(null) },
-                            containerColor = surfaceBg.copy(alpha = 0.82f),
+                            containerColor = surfaceBg.copy(alpha = 0.88f),
                             iconColor = onCanvas,
-                            borderColor = borderCol
+                            borderColor = borderCol,
+                            iconAnimStyle = IconAnimStyle.BOUNCE
                         )
                         Column {
                             Text(activeCollection.emojiBadge ?: "📁", fontSize = 18.sp)
@@ -269,46 +290,21 @@ fun DashboardScreen(
                 } else {
                     Text(
                         text = "My\nNotes",
-                        style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 38.sp,
+                            lineHeight = 40.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (-0.8).sp
+                        ),
                         color = onCanvas
                     )
                 }
 
-                // Top-right cluster: Material app name & logo pill + Liquid Glass Social icon + Material 4-dot menu
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = surfaceBg,
-                        border = BorderStroke(1.dp, borderCol)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_launcher_moonship),
-                                contentDescription = "Bentoki Notes logo",
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                            )
-                            Text(
-                                text = "Bentoki\nNotes",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                    lineHeight = 10.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = onCanvas,
-                                maxLines = 2
-                            )
-                        }
-                    }
-
+                    // Compact simple frosted glass Social button
                     CircleIconActionButton(
                         icon = Icons.Rounded.Group,
                         contentDescription = "Social & shared notes",
@@ -316,39 +312,60 @@ fun DashboardScreen(
                             haptics.tap()
                             onOpenSocialMenu()
                         },
-                        containerColor = if (isDark) Color(0xB8202028) else Color(0xCCFFFFFF),
+                        containerColor = if (isDark) Color(0x8C232329) else Color(0xCCFFFFFF),
                         iconColor = SolarYellow,
-                        borderColor = if (isDark) Color(0x52FFFFFF) else Color(0x30000000),
+                        borderColor = if (isDark) Color(0x38FFFFFF) else Color(0x28000000),
                         visualSize = 44.dp,
+                        iconSize = 20.dp,
                         useGlass = true,
-                        modifier = Modifier.testTag("dashboard_social_button")
+                        iconAnimStyle = IconAnimStyle.PULSE,
+                        testTag = "dashboard_social_button"
                     )
 
-                    // Material 4-dot menu icon button (::)
+                    // Rounded-square animated 4-dot menu button (::) matching reference
+                    val menuShape = RoundedCornerShape(14.dp)
                     Surface(
-                        shape = CircleShape,
-                        color = surfaceBg,
-                        border = BorderStroke(1.dp, borderCol),
+                        shape = menuShape,
+                        color = if (isDark) Color(0xFF1A1A1F) else Color(0xFFF0EDE6),
+                        border = BorderStroke(1.dp, if (isDark) Color(0xFF2B2B33) else borderCol),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .graphicsLayer {
+                                scaleX = menuScale
+                                scaleY = menuScale
+                            }
                             .size(44.dp)
                             .testTag("dashboard_menu_button")
-                            .clip(CircleShape)
-                            .clickable {
-                                haptics.tap()
-                                showRightMenuDrawer = true
-                            }
+                            .clip(menuShape)
+                            .clickable(
+                                interactionSource = menuInteraction,
+                                indication = androidx.compose.material3.ripple(bounded = true),
+                                onClick = {
+                                    haptics.tap()
+                                    scope.launch {
+                                        menuSpin.snapTo(0f)
+                                        menuSpin.animateTo(
+                                            90f,
+                                            spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)
+                                        )
+                                    }
+                                    showRightMenuDrawer = true
+                                }
+                            )
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             if (isAiBusy) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
                             } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.5.dp),
+                                    modifier = Modifier.graphicsLayer { rotationZ = menuSpin.value }
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
                                         Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
                                         Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
                                         Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
                                         Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
                                     }
@@ -357,6 +374,73 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+
+            // Full-width capsule Search notes bar matching reference
+            if (activeCollection == null) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) Color(0xFF16161A) else Color(0xFFF3F0E8),
+                    border = BorderStroke(1.dp, if (isDark) Color(0xFF282830) else borderCol),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(48.dp)
+                        .testTag("dashboard_search_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 16.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search notes",
+                            tint = mutedText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchChange,
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = onCanvas,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            cursorBrush = SolidColor(onCanvas),
+                            decorationBox = { innerTextField ->
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search notes",
+                                            color = mutedText,
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("dashboard_search_input")
+                        )
+                        if (searchQuery.isNotBlank()) {
+                            AnimatedIconButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                onClick = {
+                                    haptics.tap()
+                                    onSearchChange("")
+                                },
+                                tint = mutedText,
+                                iconSize = 18.dp,
+                                animStyle = IconAnimStyle.ROTATE
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
             // Horizontal Category Pill Bar
@@ -447,24 +531,56 @@ fun DashboardScreen(
                 }
                 is UiState.Success -> {
                     if (filteredNotes.isEmpty()) {
-                        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = if (selectedCategorySlug == "shared") "No shared notes yet" else "No notes here yet",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = onCanvas
+                        // Dashed rounded rectangle empty state card matching reference Image 1
+                        val dashColor = if (isDark) Color(0xFF2E2E36) else Color(0xFFCFC8B8)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                                .height(210.dp)
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawRoundRect(
+                                    color = dashColor,
+                                    cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                                    style = Stroke(
+                                        width = 1.2.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(
+                                            floatArrayOf(12f, 10f),
+                                            0f
+                                        )
+                                    )
                                 )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = if (selectedCategorySlug == "shared") "No shared notes yet" else "Nothing here yet",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = onCanvas,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = if (selectedCategorySlug == "shared") {
                                         "Search friends by their @nickname to start a shared note together."
                                     } else {
-                                        "Tap + below to create a note, checklist, or folder, or swipe right for your archive."
+                                        "Tap + to write a note, or pick another filter."
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = mutedText
+                                    color = mutedText,
+                                    textAlign = TextAlign.Center
                                 )
                                 if (selectedCategorySlug == "shared") {
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(16.dp))
                                     Button(
                                         onClick = {
                                             haptics.tap()
@@ -681,7 +797,8 @@ fun DashboardScreen(
                                 containerColor = surfaceBg,
                                 iconColor = onCanvas,
                                 borderColor = borderCol,
-                                visualSize = 40.dp
+                                visualSize = 40.dp,
+                                iconAnimStyle = IconAnimStyle.ROTATE
                             )
                         }
                         OutlinedTextField(
@@ -794,7 +911,8 @@ fun DashboardScreen(
                                 containerColor = surfaceBg,
                                 iconColor = onCanvas,
                                 borderColor = borderCol,
-                                visualSize = 40.dp
+                                visualSize = 40.dp,
+                                iconAnimStyle = IconAnimStyle.ROTATE
                             )
                         }
 
