@@ -41,11 +41,14 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -125,6 +128,7 @@ fun DashboardScreen(
     onResortWithAi: () -> Unit,
     onToggleGridView: () -> Unit,
     onOpenCategories: () -> Unit,
+    onOpenSocialMenu: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -235,32 +239,51 @@ fun DashboardScreen(
                     )
                 }
 
-                // 4-dot menu icon button (::)
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(surfaceBg)
-                        .border(1.dp, borderCol, CircleShape)
-                        .testTag("dashboard_menu_button")
-                        .clickable {
-                            haptics.tap()
-                            showRightMenuDrawer = true
-                        },
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isAiBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
-                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
-                                Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                    CircleIconActionButton(
+                        icon = Icons.Rounded.Group,
+                        contentDescription = "Social & nicknames",
+                        onClick = {
+                            haptics.tap()
+                            onOpenSocialMenu()
+                        },
+                        containerColor = surfaceBg,
+                        iconColor = SolarYellow,
+                        borderColor = borderCol,
+                        visualSize = 46.dp,
+                        modifier = Modifier.testTag("dashboard_social_button")
+                    )
+
+                    // 4-dot menu icon button (::)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(surfaceBg)
+                            .border(1.dp, borderCol, CircleShape)
+                            .testTag("dashboard_menu_button")
+                            .clickable {
+                                haptics.tap()
+                                showRightMenuDrawer = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isAiBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SolarYellow, strokeWidth = 2.dp)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                    Box(Modifier.size(4.5.dp).clip(CircleShape).background(onCanvas))
+                                }
                             }
                         }
                     }
@@ -352,13 +375,37 @@ fun DashboardScreen(
                 is UiState.Success -> {
                     if (filteredNotes.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("No notes here yet", style = MaterialTheme.typography.titleLarge, color = onCanvas)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    "Tap + below to create a note, checklist, or folder, or swipe right for your archive.",
+                                    text = if (selectedCategorySlug == "shared") "No shared notes yet" else "No notes here yet",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = onCanvas
+                                )
+                                Text(
+                                    text = if (selectedCategorySlug == "shared") {
+                                        "Search friends by their @nickname to start a shared note together."
+                                    } else {
+                                        "Tap + below to create a note, checklist, or folder, or swipe right for your archive."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = mutedText
                                 )
+                                if (selectedCategorySlug == "shared") {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            haptics.tap()
+                                            onOpenSocialMenu()
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier.testTag("shared_empty_social_button"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = WarmCream, contentColor = Color(0xFF141414))
+                                    ) {
+                                        Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Find by @nickname")
+                                    }
+                                }
                             }
                         }
                     } else if (preferences.gridView) {
@@ -753,6 +800,19 @@ fun DashboardScreen(
                         ) {
                             showRightMenuDrawer = false
                             onOpenCategories()
+                        }
+                        DrawerActionRow(
+                            icon = Icons.Rounded.Group,
+                            title = "Social & Nicknames",
+                            subtitle = "Find friends & make shared notes",
+                            tint = SolarYellow,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_social"
+                        ) {
+                            showRightMenuDrawer = false
+                            onOpenSocialMenu()
                         }
                         DrawerActionRow(
                             icon = Icons.Rounded.Settings,

@@ -70,6 +70,16 @@ test("Owner can create, read, and update private profile and username", async ()
     })
   );
   await assertSucceeds(bobDb.collection("usernames").doc("alice_dev").get());
+  // Bounded prefix search succeeds; unbounded list denied
+  await assertSucceeds(
+    bobDb
+      .collection("usernames")
+      .orderBy("username")
+      .startAt("ali")
+      .endAt("ali\uf8ff")
+      .limit(12)
+      .get()
+  );
   await assertFails(bobDb.collection("usernames").get());
 });
 

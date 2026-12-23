@@ -58,9 +58,11 @@ import com.example.util.LocalHaptics
 fun SocialShareSheet(
     note: NoteDocument,
     currentUserId: String,
+    currentUsername: String = "",
     isGuest: Boolean = false,
     onAuthSuccess: () -> Unit = {},
     searchResult: UsernameEntry?,
+    searchResults: List<UsernameEntry> = emptyList(),
     searchStatus: String?,
     onLookupUser: (String) -> Unit,
     onInviteUser: (UsernameEntry, String) -> Unit,
@@ -102,6 +104,13 @@ fun SocialShareSheet(
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (note.isSharedWithOthers()) SageGreen else Color(0xFF9C9CA8)
                     )
+                    if (currentUsername.isNotBlank()) {
+                        Text(
+                            text = "Your nickname: @$currentUsername",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarYellow
+                        )
+                    }
                 }
             }
 
@@ -176,7 +185,8 @@ fun SocialShareSheet(
                     )
                 }
 
-                if (searchResult != null) {
+                val displayResults = if (searchResults.isNotEmpty()) searchResults else listOfNotNull(searchResult)
+                displayResults.forEach { found ->
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color(0xFF1E1E26),
@@ -188,10 +198,10 @@ fun SocialShareSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                AvatarCircle(photoRef = searchResult.photoUrl, displayName = searchResult.displayName, size = 44.dp)
+                                AvatarCircle(photoRef = found.photoUrl, displayName = found.displayName, size = 44.dp)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(searchResult.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
-                                    Text("@${searchResult.username}", color = Color(0xFFA0A0AC), style = MaterialTheme.typography.labelMedium)
+                                    Text(found.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                                    Text("@${found.username}", color = Color(0xFFA0A0AC), style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,7 +219,7 @@ fun SocialShareSheet(
                                 Button(
                                     onClick = {
                                         haptics.success()
-                                        onInviteUser(searchResult, selectedRole)
+                                        onInviteUser(found, selectedRole)
                                         usernameQuery = ""
                                     },
                                     shape = CircleShape,

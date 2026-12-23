@@ -165,10 +165,10 @@ service cloud.firestore {
       }
     }
 
-    // --- 2. Public Username Lookup (NO PII/Email, get-only exact match) ---
+    // --- 2. Public Username Lookup (NO PII/Email, exact get or bounded search <= 20) ---
     match /usernames/{usernameLower} {
       allow get: if isSignedIn() && isValidId(usernameLower);
-      allow list: if false;
+      allow list: if isSignedIn() && request.query.limit != null && request.query.limit <= 20;
 
       allow create: if isSignedIn() &&
                        isValidId(usernameLower) &&

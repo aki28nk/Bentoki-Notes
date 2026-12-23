@@ -130,6 +130,24 @@ class MoonshipRepository(
                     )
                 ).await()
             }
+        } else {
+            // Backfill public nickname lookup for existing users if missing
+            val existingHandle = sanitizeId(snap.getString("username") ?: "")
+            if (existingHandle.length >= 2) {
+                val usernameDoc = db.collection("usernames").document(existingHandle)
+                if (!usernameDoc.get().await().exists()) {
+                    usernameDoc.set(
+                        mapOf(
+                            "userId" to uid,
+                            "displayName" to (snap.getString("displayName")?.ifBlank { "Bentoki Creator" } ?: "Bentoki Creator"),
+                            "username" to existingHandle,
+                            "photoUrl" to (snap.getString("photoUrl") ?: ""),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -148,10 +166,16 @@ class MoonshipRepository(
     ): Result<Unit> = try {
         val uid = requireUserId()
         val cleanName = displayName.trim().take(80).ifBlank { "Bentoki User" }
-        val cleanHandle = sanitizeId(username).take(36)
-        require(cleanHandle.length >= 2) { "Username must be at least 2 characters" }
+        val cleanHandle = sanitizeId(username.removePrefix("@")).take(36)
+        require(cleanHandle.length >= 2) { "Nickname must be at least 2 characters (letters, numbers, _ or -)." }
         val cleanBio = bio.trim().take(240)
         val cleanPhoto = photoUrl.take(1024)
+
+        val newEntryRef = db.collection("usernames").document(cleanHandle)
+        val existingEntry = newEntryRef.get().await()
+        if (existingEntry.exists() && existingEntry.getString("userId") != uid) {
+            return Result.failure(IllegalStateException("Nickname '@$cleanHandle' is already taken."))
+        }
 
         val userRef = db.collection("users").document(uid)
         userRef.update(
@@ -164,8 +188,6 @@ class MoonshipRepository(
             )
         ).await()
 
-        val newEntryRef = db.collection("usernames").document(cleanHandle)
-        val existingEntry = newEntryRef.get().await()
         if (existingEntry.exists() && existingEntry.getString("userId") == uid) {
             newEntryRef.update(
                 mapOf(
@@ -175,7 +197,7 @@ class MoonshipRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-        } else if (!existingEntry.exists()) {
+        } else {
             newEntryRef.set(
                 mapOf(
                     "userId" to uid,
@@ -186,7 +208,7 @@ class MoonshipRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            val oldKey = sanitizeId(previousUsername)
+            val oldKey = sanitizeId(previousUsername.removePrefix("@"))
             if (oldKey.isNotBlank() && oldKey != cleanHandle) {
                 val oldRef = db.collection("usernames").document(oldKey)
                 val oldSnap = oldRef.get().await()
@@ -216,6 +238,108 @@ class MoonshipRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.GET, "usernames/$rawUsername")
+        Result.failure(e)
+    }
+
+    suspend fun searchUsersByNickname(rawQuery: String): Result<List<UsernameEntry>> = try {
+        val uid = requireUserId()
+        val prefix = sanitizeId(rawQuery.removePrefix("@").trim())
+        if (prefix.isBlank()) return Result.success(emptyList())
+
+        val results = linkedMapOf<String, UsernameEntry>()
+
+        // 1. Try exact doc match first so exact nicknames appear at top
+        if (prefix.length >= 2) {
+            val exactSnap = db.collection("usernames").document(prefix).get().await()
+            if (exactSnap.exists()) {
+                exactSnap.toObject(UsernameEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?.takeIf { it.userId.isNotBlank() && it.userId != uid }
+                    ?.let { results[it.userId] = it }
+            }
+        }
+
+        // 2. Bounded prefix query on public PII-free /usernames collection
+        val querySnap = db.collection("usernames")
+            .orderBy("username")
+            .startAt(prefix)
+            .endAt("$prefix\uf8ff")
+            .limit(12)
+            .get()
+            .await()
+
+        querySnap.toObjects(UsernameEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .filter { it.userId.isNotBlank() && it.userId != uid }
+            .forEach { entry -> results.putIfAbsent(entry.userId, entry) }
+
+        Result.success(results.values.toList())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "usernames")
+        Result.failure(e)
+    }
+
+    suspend fun createSharedNote(
+        title: String,
+        colorTheme: String,
+        collaborator: UsernameEntry,
+        role: String,
+        ownerProfile: UserProfile?
+    ): Result<String> = try {
+        val uid = requireUserId()
+        require(collaborator.userId.isNotBlank() && collaborator.userId != uid) {
+            "Choose another user to share this note with."
+        }
+        val cleanRole = if (role == "viewer") "viewer" else "editor"
+        val docRef = db.collection("notes").document()
+        val memberUids = listOf(uid, collaborator.userId).distinct().take(25)
+        val editorUids = if (cleanRole == "editor") memberUids else listOf(uid)
+        val viewerUids = if (cleanRole == "viewer") listOf(collaborator.userId) else emptyList()
+
+        val ownerSummary = CollaboratorSummary(
+            uid = uid,
+            displayName = ownerProfile?.displayName?.ifBlank { auth.currentUser?.displayName ?: "Owner" }
+                ?: (auth.currentUser?.displayName ?: "Owner"),
+            username = ownerProfile?.username ?: "",
+            photoUrl = ownerProfile?.photoUrl?.ifBlank { auth.currentUser?.photoUrl?.toString() ?: "" }
+                ?: (auth.currentUser?.photoUrl?.toString() ?: ""),
+            role = "editor"
+        )
+        val collaboratorSummary = CollaboratorSummary(
+            uid = collaborator.userId,
+            displayName = collaborator.displayName.ifBlank { "@${collaborator.username}" },
+            username = collaborator.username,
+            photoUrl = collaborator.photoUrl,
+            role = cleanRole
+        )
+
+        val payload = mapOf(
+            "ownerId" to uid,
+            "memberUids" to memberUids,
+            "editorUids" to editorUids,
+            "viewerUids" to viewerUids,
+            "collaboratorProfiles" to listOf(ownerSummary.toFirestoreMap(), collaboratorSummary.toFirestoreMap()),
+            "title" to title.trim().take(200).ifBlank { "Shared with @${collaborator.username}" },
+            "noteType" to "text",
+            "colorTheme" to colorTheme.take(16).ifBlank { "#F5EED8" },
+            "favorite" to false,
+            "important" to false,
+            "pinned" to false,
+            "slidePagesEnabled" to false,
+            "pageCount" to 1,
+            "blocks" to emptyList<Map<String, Any>>(),
+            "checklistItems" to emptyList<Map<String, Any>>(),
+            "strokes" to emptyList<Map<String, Any>>(),
+            "shapes" to emptyList<Map<String, Any>>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        docRef.set(payload).await()
+        Result.success(docRef.id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "notes")
         Result.failure(e)
     }
 

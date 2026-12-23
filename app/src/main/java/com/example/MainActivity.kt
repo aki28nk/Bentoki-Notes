@@ -53,6 +53,7 @@ import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.MatrixIntroScreen
 import com.example.ui.components.SettingsSheet
+import com.example.ui.components.SocialMenuSheet
 import com.example.ui.components.SocialShareSheet
 import com.example.ui.components.VoiceRecorderSheet
 import com.example.ui.screens.AuthScreen
@@ -211,12 +212,15 @@ private fun AuthenticatedMoonshipApp(
     val aiSummaryResult by viewModel.aiSummaryResult.collectAsStateWithLifecycle()
     val aiVoiceAnalysis by viewModel.aiVoiceAnalysis.collectAsStateWithLifecycle()
     val searchUserResult by viewModel.searchUserResult.collectAsStateWithLifecycle()
+    val searchUserResults by viewModel.searchUserResults.collectAsStateWithLifecycle()
+    val isSearchingUsers by viewModel.isSearchingUsers.collectAsStateWithLifecycle()
     val searchUserStatus by viewModel.searchUserStatus.collectAsStateWithLifecycle()
     val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
 
     var activeNoteId by remember { mutableStateOf<String?>(null) }
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
+    var showSocialMenuSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
@@ -298,6 +302,7 @@ private fun AuthenticatedMoonshipApp(
                 onResortWithAi = { viewModel.resortAllNotesWithAi(allNotes, categories) },
                 onToggleGridView = { viewModel.setGridView(!prefs.gridView) },
                 onOpenCategories = { showCategorySheet = true },
+                onOpenSocialMenu = { showSocialMenuSheet = true },
                 onOpenSettings = { showSettingsSheet = true }
             )
         }
@@ -413,16 +418,51 @@ private fun AuthenticatedMoonshipApp(
         )
     }
 
+    if (showSocialMenuSheet) {
+        val sharedNotes = allNotes.filter { !it.isTrashed() && it.isSharedWithOthers() }
+        SocialMenuSheet(
+            profile = profile,
+            currentUserId = currentUserId,
+            isGuest = isGuest,
+            sharedNotes = sharedNotes,
+            searchResults = searchUserResults,
+            searchStatus = searchUserStatus,
+            isSearching = isSearchingUsers,
+            onAuthSuccess = {
+                showSocialMenuSheet = false
+                onAuthUpgraded()
+            },
+            onSaveNickname = viewModel::saveNickname,
+            onSearchNicknames = viewModel::lookupCollaborator,
+            onClearSearch = viewModel::clearCollaboratorSearch,
+            onCreateSharedNote = { target, title, colorHex, role ->
+                viewModel.createSharedNoteWith(
+                    target = target,
+                    title = title,
+                    colorTheme = colorHex,
+                    role = role
+                ) { newNoteId ->
+                    showSocialMenuSheet = false
+                    activeNoteId = newNoteId
+                }
+            },
+            onOpenNote = { noteId -> activeNoteId = noteId },
+            onDismiss = { showSocialMenuSheet = false }
+        )
+    }
+
     if (showShareSheet && activeNote != null) {
         SocialShareSheet(
             note = activeNote,
             currentUserId = currentUserId,
+            currentUsername = profile?.username ?: "",
             isGuest = isGuest,
             onAuthSuccess = {
                 showShareSheet = false
                 onAuthUpgraded()
             },
             searchResult = searchUserResult,
+            searchResults = searchUserResults,
             searchStatus = searchUserStatus,
             onLookupUser = viewModel::lookupCollaborator,
             onInviteUser = { entry, role -> viewModel.inviteCollaborator(activeNote, entry, role) },

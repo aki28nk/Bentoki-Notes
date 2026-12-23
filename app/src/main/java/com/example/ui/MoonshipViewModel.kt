@@ -128,6 +128,12 @@ class MoonshipViewModel(
     private val _searchUserResult = MutableStateFlow<UsernameEntry?>(null)
     val searchUserResult: StateFlow<UsernameEntry?> = _searchUserResult.asStateFlow()
 
+    private val _searchUserResults = MutableStateFlow<List<UsernameEntry>>(emptyList())
+    val searchUserResults: StateFlow<List<UsernameEntry>> = _searchUserResults.asStateFlow()
+
+    private val _isSearchingUsers = MutableStateFlow(false)
+    val isSearchingUsers: StateFlow<Boolean> = _isSearchingUsers.asStateFlow()
+
     private val _searchUserStatus = MutableStateFlow<String?>(null)
     val searchUserStatus: StateFlow<String?> = _searchUserStatus.asStateFlow()
 
@@ -426,26 +432,101 @@ class MoonshipViewModel(
             .onFailure { _bannerMessage.value = it.localizedMessage }
     }
 
+    fun saveNickname(rawNickname: String, onDone: (Boolean, String?) -> Unit) = viewModelScope.launch {
+        val clean = sanitizeSlug(rawNickname.removePrefix("@")).take(36)
+        if (clean.length < 2) {
+            onDone(false, "Nickname must be at least 2 characters.")
+            return@launch
+        }
+        if (isGuest || repository == null) {
+            guestProfileFlow.update { current ->
+                (current ?: GuestWorkspaceSeed.initialProfile()).copy(
+                    username = clean,
+                    updatedAt = Timestamp.now()
+                )
+            }
+            onDone(true, "Saved locally as @$clean (sign in to share)")
+            return@launch
+        }
+        val profile = profileState.value
+        val displayName = profile?.displayName?.ifBlank { "Bentoki Creator" } ?: "Bentoki Creator"
+        val bio = profile?.bio ?: ""
+        val photo = profile?.photoUrl ?: ""
+        val oldHandle = profile?.username ?: ""
+        repository.updateUserProfile(displayName, clean, bio, photo, oldHandle)
+            .onSuccess {
+                _bannerMessage.value = "Nickname saved as @$clean"
+                onDone(true, "Saved as @$clean — friends can now search you!")
+            }
+            .onFailure { err ->
+                onDone(false, err.localizedMessage ?: "Failed to save nickname")
+            }
+    }
+
     fun lookupCollaborator(username: String) = viewModelScope.launch {
+        val clean = username.removePrefix("@").trim()
+        if (clean.isBlank()) {
+            clearCollaboratorSearch()
+            return@launch
+        }
         if (isGuest || repository == null) {
             _searchUserStatus.value = "Sign in with Google to search and invite collaborators."
             return@launch
         }
-        _searchUserStatus.value = "Searching…"
+        _isSearchingUsers.value = true
+        _searchUserStatus.value = "Searching '@$clean'…"
         _searchUserResult.value = null
-        repository.findUserByUsername(username)
-            .onSuccess { entry ->
-                _searchUserResult.value = entry
-                _searchUserStatus.value = if (entry == null) "No user found for '@${username.removePrefix("@")}'" else "User found!"
+        repository.searchUsersByNickname(clean)
+            .onSuccess { entries ->
+                _searchUserResults.value = entries
+                _searchUserResult.value = entries.firstOrNull()
+                _searchUserStatus.value = if (entries.isEmpty()) {
+                    "No users found matching '@$clean'"
+                } else {
+                    "Found ${entries.size} ${if (entries.size == 1) "user" else "users"}"
+                }
             }
             .onFailure {
+                _searchUserResults.value = emptyList()
                 _searchUserStatus.value = it.localizedMessage ?: "Lookup failed"
             }
+        _isSearchingUsers.value = false
     }
 
     fun clearCollaboratorSearch() {
         _searchUserResult.value = null
+        _searchUserResults.value = emptyList()
         _searchUserStatus.value = null
+        _isSearchingUsers.value = false
+    }
+
+    fun createSharedNoteWith(
+        target: UsernameEntry,
+        title: String,
+        colorTheme: String,
+        role: String,
+        onCreated: (String) -> Unit
+    ) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            _bannerMessage.value = "Sign in with Google to create shared notes."
+            return@launch
+        }
+        _saveStatus.value = "Sharing…"
+        repository.createSharedNote(
+            title = title,
+            colorTheme = colorTheme,
+            collaborator = target,
+            role = role,
+            ownerProfile = profileState.value
+        ).onSuccess { newId ->
+            _saveStatus.value = "Shared"
+            _bannerMessage.value = "Created shared note with @${target.username}"
+            clearCollaboratorSearch()
+            onCreated(newId)
+        }.onFailure { err ->
+            _saveStatus.value = "Error"
+            _bannerMessage.value = err.localizedMessage ?: "Failed to create shared note"
+        }
     }
 
     fun inviteCollaborator(note: NoteDocument, entry: UsernameEntry, role: String) = viewModelScope.launch {
