@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -8,8 +9,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -48,16 +54,23 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -151,6 +164,13 @@ fun DashboardScreen(
     onOpenCategories: () -> Unit,
     onOpenSocialMenu: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenProfile: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    trashedCount: Int = 0,
+    onMoveNotesToFolder: (Set<String>, String) -> Unit = { _, _ -> },
+    onCreateFolderWithNotes: (Set<String>, String) -> Unit = { _, _ -> },
+    onDeleteMultipleNotes: (Set<String>) -> Unit = {},
+    onShareMultipleNotes: (List<NoteDocument>) -> Unit = {},
     onOpenChristmasTree: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -166,7 +186,11 @@ fun DashboardScreen(
     var showRightMenuDrawer by remember { mutableStateOf(false) }
     var showLeftNotesDrawer by remember { mutableStateOf(false) }
     var showCreatePicker by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showCombineFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
     var dragAccum by remember { mutableFloatStateOf(0f) }
+    val isSelectionMode = selectedIds.isNotEmpty()
     val menuSpin = remember { Animatable(0f) }
     val menuInteraction = remember { MutableInteractionSource() }
     val menuPressed by menuInteraction.collectIsPressedAsState()
@@ -176,9 +200,11 @@ fun DashboardScreen(
         label = "menu_btn_scale"
     )
 
-    // Proper BackHandler hierarchy (fixes back-exit issue #15!)
-    BackHandler(enabled = showRightMenuDrawer || showLeftNotesDrawer || showCreatePicker || activeCollectionId != null) {
+    // Proper BackHandler hierarchy
+    BackHandler(enabled = isSelectionMode || showCombineFolderDialog || showRightMenuDrawer || showLeftNotesDrawer || showCreatePicker || activeCollectionId != null) {
         when {
+            showCombineFolderDialog -> showCombineFolderDialog = false
+            isSelectionMode -> selectedIds = emptySet()
             showCreatePicker -> showCreatePicker = false
             showRightMenuDrawer -> showRightMenuDrawer = false
             showLeftNotesDrawer -> showLeftNotesDrawer = false
@@ -193,8 +219,9 @@ fun DashboardScreen(
 
     val filteredNotes = remember(allNotes, selectedCategorySlug, activeCollectionId, searchQuery) {
         val base = when {
-            activeCollectionId != null -> regularNotes.filter { it.parentCollectionId == activeCollectionId }
-            selectedCategorySlug == "all" -> allNotes
+            // Show BOTH notes and sub-folders inside the opened folder!
+            activeCollectionId != null -> allNotes.filter { it.parentCollectionId == activeCollectionId }
+            selectedCategorySlug == "all" -> allNotes.filter { it.parentCollectionId.isNullOrBlank() }
             selectedCategorySlug == "important" -> regularNotes.filter { it.important }
             selectedCategorySlug == "todo" -> regularNotes.filter { it.noteType == "checklist" || it.checklistItems.isNotEmpty() }
             selectedCategorySlug == "shared" -> regularNotes.filter { it.isSharedWithOthers() }
@@ -535,6 +562,19 @@ fun DashboardScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
+            AnimatedContent(
+                targetState = activeCollectionId,
+                transitionSpec = {
+                    (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                        scaleIn(initialScale = 0.93f, animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)))
+                        .togetherWith(
+                            fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                                scaleOut(targetScale = 1.04f, animationSpec = spring(stiffness = Spring.StiffnessMedium))
+                        )
+                },
+                label = "folder_open_anim",
+                modifier = Modifier.weight(1f)
+            ) { _ ->
             when (notesState) {
                 is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = WarmCream)
@@ -547,7 +587,6 @@ fun DashboardScreen(
                 }
                 is UiState.Success -> {
                     if (filteredNotes.isEmpty()) {
-                        // Dashed rounded rectangle empty state card matching reference Image 1
                         val dashColor = if (isDark) Color(0xFF2E2E36) else Color(0xFFCFC8B8)
                         Box(
                             modifier = Modifier
@@ -576,7 +615,9 @@ fun DashboardScreen(
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
-                                    text = if (selectedCategorySlug == "shared") "No shared notes yet" else "Nothing here yet",
+                                    text = if (activeCollectionId != null) "This folder is empty"
+                                    else if (selectedCategorySlug == "shared") "No shared notes yet"
+                                    else "Nothing here yet",
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Medium
@@ -586,7 +627,9 @@ fun DashboardScreen(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = if (selectedCategorySlug == "shared") {
+                                    text = if (activeCollectionId != null) {
+                                        "Tap + to add a note or a sub-folder inside."
+                                    } else if (selectedCategorySlug == "shared") {
                                         "Search friends by their @nickname to start a shared note together."
                                     } else {
                                         "Tap + to write a note, or pick another filter."
@@ -595,7 +638,7 @@ fun DashboardScreen(
                                     color = mutedText,
                                     textAlign = TextAlign.Center
                                 )
-                                if (selectedCategorySlug == "shared") {
+                                if (selectedCategorySlug == "shared" && activeCollectionId == null) {
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Button(
                                         onClick = {
@@ -614,7 +657,6 @@ fun DashboardScreen(
                             }
                         }
                     } else if (preferences.gridView) {
-                        // True 2-column Bento grid interspersed with full-width cream Collection banners
                         val bentoRows = remember(filteredNotes) { buildBentoRows(filteredNotes) }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -624,13 +666,19 @@ fun DashboardScreen(
                             items(bentoRows, key = { it.key }) { row ->
                                 when (row) {
                                     is BentoRow.FullCollection -> {
-                                        val count = regularNotes.count { it.parentCollectionId == row.note.id }
+                                        val count = allNotes.count { it.parentCollectionId == row.note.id }
                                         CollectionBannerCard(
                                             note = row.note,
                                             itemCount = count,
                                             onOpen = { onOpenCollection(row.note.id) },
                                             onToggleFavorite = { onToggleFavorite(row.note) },
-                                            onDeleteSnap = { onDeleteNoteWithSnap(row.note) }
+                                            onDeleteSnap = { onDeleteNoteWithSnap(row.note) },
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = row.note.id in selectedIds,
+                                            onToggleSelect = {
+                                                selectedIds = if (row.note.id in selectedIds) selectedIds - row.note.id else selectedIds + row.note.id
+                                            },
+                                            onEnterSelection = { selectedIds = selectedIds + row.note.id }
                                         )
                                     }
                                     is BentoRow.Pair -> {
@@ -644,6 +692,12 @@ fun DashboardScreen(
                                                 onToggleFavorite = { onToggleFavorite(row.left) },
                                                 onToggleChecklistItem = { onToggleChecklistItem(row.left, it) },
                                                 onDeleteSnap = { onDeleteNoteWithSnap(row.left) },
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = row.left.id in selectedIds,
+                                                onToggleSelect = {
+                                                    selectedIds = if (row.left.id in selectedIds) selectedIds - row.left.id else selectedIds + row.left.id
+                                                },
+                                                onEnterSelection = { selectedIds = selectedIds + row.left.id },
                                                 modifier = Modifier.weight(1f)
                                             )
                                             if (row.right != null) {
@@ -653,6 +707,12 @@ fun DashboardScreen(
                                                     onToggleFavorite = { onToggleFavorite(row.right) },
                                                     onToggleChecklistItem = { onToggleChecklistItem(row.right, it) },
                                                     onDeleteSnap = { onDeleteNoteWithSnap(row.right) },
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = row.right.id in selectedIds,
+                                                    onToggleSelect = {
+                                                        selectedIds = if (row.right.id in selectedIds) selectedIds - row.right.id else selectedIds + row.right.id
+                                                    },
+                                                    onEnterSelection = { selectedIds = selectedIds + row.right.id },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             } else {
@@ -664,7 +724,6 @@ fun DashboardScreen(
                             }
                         }
                     } else {
-                        // List view toggle
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
@@ -674,10 +733,16 @@ fun DashboardScreen(
                                 if (note.noteType == "collection") {
                                     CollectionBannerCard(
                                         note = note,
-                                        itemCount = regularNotes.count { it.parentCollectionId == note.id },
+                                        itemCount = allNotes.count { it.parentCollectionId == note.id },
                                         onOpen = { onOpenCollection(note.id) },
                                         onToggleFavorite = { onToggleFavorite(note) },
-                                        onDeleteSnap = { onDeleteNoteWithSnap(note) }
+                                        onDeleteSnap = { onDeleteNoteWithSnap(note) },
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = note.id in selectedIds,
+                                        onToggleSelect = {
+                                            selectedIds = if (note.id in selectedIds) selectedIds - note.id else selectedIds + note.id
+                                        },
+                                        onEnterSelection = { selectedIds = selectedIds + note.id }
                                     )
                                 } else {
                                     BentoNoteCard(
@@ -685,13 +750,20 @@ fun DashboardScreen(
                                         onOpen = { onOpenNote(note.id) },
                                         onToggleFavorite = { onToggleFavorite(note) },
                                         onToggleChecklistItem = { onToggleChecklistItem(note, it) },
-                                        onDeleteSnap = { onDeleteNoteWithSnap(note) }
+                                        onDeleteSnap = { onDeleteNoteWithSnap(note) },
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = note.id in selectedIds,
+                                        onToggleSelect = {
+                                            selectedIds = if (note.id in selectedIds) selectedIds - note.id else selectedIds + note.id
+                                        },
+                                        onEnterSelection = { selectedIds = selectedIds + note.id }
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
             }
         }
 
@@ -753,23 +825,114 @@ fun DashboardScreen(
             }
         }
 
-        // Innovative Floating Liquid Glass Dock (Luminous Create Orb + Living Voice AI Orb)
-        InnovativeFloatingDock(
-            isDark = isDark,
-            showCreatePicker = showCreatePicker,
-            onCreateClick = {
-                haptics.toggle()
-                showCreatePicker = !showCreatePicker
-            },
-            onVoiceClick = {
-                haptics.toggle()
-                onOpenVoiceRecorder()
-            },
+        // Multi-Select Action Bar (replaces bottom dock when notes are long-pressed)
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isDark) Color(0xFF1A1A22) else Color(0xFFFFFFFF),
+                border = BorderStroke(1.2.dp, SolarYellow.copy(alpha = 0.7f)),
+                shadowElevation = 14.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "Cancel selection",
+                        tint = onCanvas,
+                        onClick = { haptics.tap(); selectedIds = emptySet() },
+                        modifier = Modifier.testTag("multiselect_cancel")
+                    )
+                    Text(
+                        text = "${selectedIds.size}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SolarYellow,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.SelectAll,
+                        contentDescription = "Select all",
+                        tint = onCanvas,
+                        onClick = {
+                            haptics.tick()
+                            val allIds = filteredNotes.map { it.id }.toSet()
+                            selectedIds = if (selectedIds.containsAll(allIds)) emptySet() else allIds
+                        },
+                        modifier = Modifier.testTag("multiselect_select_all")
+                    )
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.DriveFileMove,
+                        contentDescription = "Combine into folder",
+                        tint = SageGreen,
+                        onClick = {
+                            haptics.tap()
+                            newFolderName = ""
+                            showCombineFolderDialog = true
+                        },
+                        modifier = Modifier.testTag("multiselect_folder")
+                    )
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.Share,
+                        contentDescription = "Share selected",
+                        tint = SkyBlue,
+                        onClick = {
+                            haptics.tap()
+                            val chosen = allNotes.filter { it.id in selectedIds }
+                            onShareMultipleNotes(chosen)
+                            selectedIds = emptySet()
+                        },
+                        modifier = Modifier.testTag("multiselect_share")
+                    )
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete selected",
+                        tint = CoralTerracotta,
+                        animStyle = IconAnimStyle.SHAKE,
+                        onClick = {
+                            haptics.snapDelete()
+                            onDeleteMultipleNotes(selectedIds)
+                            selectedIds = emptySet()
+                        },
+                        modifier = Modifier.testTag("multiselect_delete")
+                    )
+                }
+            }
+        }
+
+        // Innovative Floating Liquid Glass Dock (hidden while multi-selecting)
+        AnimatedVisibility(
+            visible = !isSelectionMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 20.dp)
-        )
+        ) {
+            InnovativeFloatingDock(
+                isDark = isDark,
+                showCreatePicker = showCreatePicker,
+                onCreateClick = {
+                    haptics.toggle()
+                    showCreatePicker = !showCreatePicker
+                },
+                onVoiceClick = {
+                    haptics.toggle()
+                    onOpenVoiceRecorder()
+                }
+            )
+        }
 
         // Left-to-Right Swipe Drawer: AI-App-Style Notes List Sidebar (#52)
         AnimatedVisibility(
@@ -986,10 +1149,23 @@ fun DashboardScreen(
                             onOpenSocialMenu()
                         }
                         DrawerActionRow(
+                            icon = Icons.Rounded.Person,
+                            title = "Profile",
+                            subtitle = "Avatar, name, @username & cloud",
+                            tint = SolarYellow,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_profile"
+                        ) {
+                            showRightMenuDrawer = false
+                            onOpenProfile()
+                        }
+                        DrawerActionRow(
                             icon = Icons.Rounded.Settings,
-                            title = "Settings & Profile",
-                            subtitle = "Theme, haptics, avatar, trash",
-                            tint = CoralTerracotta,
+                            title = "Settings",
+                            subtitle = "Theme, 12 fonts, updates & glass",
+                            tint = SkyBlue,
                             surface = surfaceBg,
                             onCanvas = onCanvas,
                             muted = mutedText,
@@ -998,15 +1174,101 @@ fun DashboardScreen(
                             showRightMenuDrawer = false
                             onOpenSettings()
                         }
+                        DrawerActionRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            title = if (trashedCount > 0) "Trash ($trashedCount)" else "Trash",
+                            subtitle = "Restore or permanently delete files",
+                            tint = CoralTerracotta,
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_trash"
+                        ) {
+                            showRightMenuDrawer = false
+                            onOpenTrash()
+                        }
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            "Tip: Swipe left/right anywhere on the dashboard for quick access.",
+                            "Tip: Long-press any note to select multiple items, combine into a folder, share, or delete.",
                             style = MaterialTheme.typography.labelSmall,
                             color = mutedText
                         )
                     }
                 }
             }
+        }
+
+        // Combine Selected Notes into New or Existing Folder Dialog
+        if (showCombineFolderDialog) {
+            AlertDialog(
+                onDismissRequest = { showCombineFolderDialog = false },
+                shape = RoundedCornerShape(28.dp),
+                title = { Text("Move ${selectedIds.size} item${if (selectedIds.size == 1) "" else "s"} to folder") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = newFolderName,
+                            onValueChange = { newFolderName = it },
+                            label = { Text("Create new folder name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("combine_folder_name_input")
+                        )
+                        val candidateFolders = collections.filter { it.id !in selectedIds }
+                        if (candidateFolders.isNotEmpty()) {
+                            Text("Or move into existing folder:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                candidateFolders.take(5).forEach { folder ->
+                                    Surface(
+                                        onClick = {
+                                            haptics.success()
+                                            onMoveNotesToFolder(selectedIds, folder.id)
+                                            selectedIds = emptySet()
+                                            showCombineFolderDialog = false
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(folder.emojiBadge ?: "📁", fontSize = 18.sp)
+                                            Text(
+                                                folder.title.ifBlank { "Folder" },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val name = newFolderName.trim().ifBlank { "New Folder" }
+                            haptics.success()
+                            onCreateFolderWithNotes(selectedIds, name)
+                            selectedIds = emptySet()
+                            showCombineFolderDialog = false
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141414))
+                    ) {
+                        Text("Create & Combine")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCombineFolderDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
 
         // Thanos Dust Particle Disintegration Overlay

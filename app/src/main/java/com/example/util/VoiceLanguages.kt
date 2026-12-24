@@ -9,6 +9,7 @@ data class VoiceLanguage(
 
 object VoiceLanguages {
     val ALL: List<VoiceLanguage> = listOf(
+        VoiceLanguage("auto", "Auto Detect", "Automatic", "🌐"),
         VoiceLanguage("en-US", "English (US)", "English", "🇺🇸"),
         VoiceLanguage("en-GB", "English (UK)", "English", "🇬🇧"),
         VoiceLanguage("en-IN", "English (India)", "English", "🇮🇳"),

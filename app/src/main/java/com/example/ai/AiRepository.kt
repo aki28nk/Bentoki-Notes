@@ -4,6 +4,8 @@ import android.util.Log
 import com.example.data.NoteCategory
 import com.example.data.NoteDocument
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.app
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -168,6 +170,33 @@ class AiRepository {
         Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = buildNoteConfig(ThinkingLevel.MINIMAL))
     }
 
+    private fun ensureFirebaseReady() {
+        if (FirebaseApp.getApps(Firebase.app.applicationContext).isEmpty()) {
+            throw IllegalStateException("Firebase is not initialized in this build.")
+        }
+    }
+
+    private fun friendlyAiError(e: Exception, contextLabel: String): Exception {
+        val raw = e.localizedMessage ?: e.message ?: "Unknown AI error"
+        val lower = raw.lowercase()
+        val userMsg = when {
+            "app check" in lower || "403" in lower || "attestation" in lower || "forbidden" in lower ->
+                "$contextLabel blocked by App Check (403). Verify App Check debug token or use a signed release build."
+            "401" in lower || "unauthenticated" in lower ->
+                "$contextLabel authorization failed (401). Please reopen the app and try again."
+            "429" in lower || "quota" in lower || "resource_exhausted" in lower ->
+                "AI rate limit reached. Please wait a few seconds and try again."
+            "network" in lower || "unable to resolve host" in lower || "failed to connect" in lower ->
+                "No internet connection. Connect to Wi-Fi or mobile data for AI."
+            "timeout" in lower || "deadline" in lower ->
+                "$contextLabel timed out. Please try again."
+            e is org.json.JSONException ->
+                "$contextLabel received an unexpected response format. Please try again."
+            else -> "$contextLabel failed: $raw"
+        }
+        return Exception(userMsg, e)
+    }
+
     private fun isTransientFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
@@ -198,9 +227,10 @@ class AiRepository {
     }
 
     suspend fun summarizeNote(title: String, bodyText: String): Result<String> = try {
+        ensureFirebaseReady()
         val prompt = """
             Summarize the following note cleanly in 2 concise sentences with key takeaways. Do not include markdown headers.
-            Title: $title
+            Title: ${title.ifBlank { "Untitled Note" }}
             Content: ${bodyText.take(6000)}
         """.trimIndent()
         val text = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
@@ -211,7 +241,7 @@ class AiRepository {
             sb.toString().trim()
         }
         if (text.isNotBlank()) Result.success(text)
-        else Result.failure(IllegalStateException("AI returned an empty summary."))
+        else Result.failure(IllegalStateException("AI returned an empty summary. Add more text and try again."))
     } catch (e: TimeoutCancellationException) {
         Log.e(TAG, "Summary timed out", e)
         Result.failure(Exception("AI summarization timed out. Please try again."))
@@ -219,7 +249,7 @@ class AiRepository {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "Summary failed", e)
-        Result.failure(e)
+        Result.failure(friendlyAiError(e, "AI Summary"))
     }
 
     suspend fun resortAllNotes(
@@ -324,10 +354,11 @@ class AiRepository {
     }
 
     suspend fun translateText(text: String, targetLanguageName: String): Result<String> = try {
+        ensureFirebaseReady()
         val clean = text.trim()
         require(clean.isNotEmpty()) { "Nothing to translate." }
         val prompt = """
-            Translate the following text accurately and naturally into $targetLanguageName.
+            Automatically detect the source language of the following text, then translate it accurately and naturally into $targetLanguageName.
             Preserve line breaks, bullet points, and tone. Return ONLY the translated text without quotes or commentary.
             Text:
             ${clean.take(6000)}
@@ -348,10 +379,11 @@ class AiRepository {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "Translation failed", e)
-        Result.failure(e)
+        Result.failure(friendlyAiError(e, "Translator"))
     }
 
     suspend fun buildNoteFromPrompt(instruction: String): Result<BuiltNoteDraft> = try {
+        ensureFirebaseReady()
         val clean = instruction.trim()
         require(clean.isNotEmpty()) { "Please describe what note to build." }
         val prompt = """
@@ -369,7 +401,10 @@ class AiRepository {
             model.generateContentStream(prompt).collect { chunk ->
                 sb.append(chunk.text.orEmpty())
             }
-            sb.toString()
+            sb.toString().trim()
+        }
+        if (rawJson.isBlank()) {
+            return Result.failure(IllegalStateException("AI returned an empty note. Please try again."))
         }
 
         val obj = JSONObject(rawJson)
@@ -410,6 +445,6 @@ class AiRepository {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "AI note build failed", e)
-        Result.failure(e)
+        Result.failure(friendlyAiError(e, "AI Note Builder"))
     }
 }

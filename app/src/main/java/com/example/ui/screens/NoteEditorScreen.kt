@@ -95,6 +95,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -121,7 +122,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.core.view.WindowCompat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -146,8 +156,10 @@ import com.example.ui.components.IconAnimStyle
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.InteractiveRulerOverlay
 import com.example.ui.components.IosPillButton
+import com.example.ui.components.LiveCameraDialog
 import com.example.ui.components.ShapePickerStrip
 import com.example.ui.components.ShapesOverlayLayer
+import com.example.ui.theme.ALL_BENTOKI_FONTS
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.CreamToolbarGlass
 import com.example.ui.theme.HighlightMarker
@@ -218,6 +230,8 @@ fun NoteEditorScreen(
     var showAddTaskDialog by remember { mutableStateOf(false) }
     var newTaskText by remember { mutableStateOf("") }
     var cropTargetRef by remember { mutableStateOf<String?>(null) }
+    var showLiveCamera by remember { mutableStateOf(false) }
+    var showSaveSuccessAnim by remember { mutableStateOf(false) }
 
     // Selection / Focus Blur mode (Screen 3!)
     var focusedHighlightBlockId by remember { mutableStateOf<String?>(null) }
@@ -305,6 +319,24 @@ fun NoteEditorScreen(
     val formattedDateLabel = remember(draft.id, draft.createdAt) {
         val date = draft.createdAt?.toDate() ?: Date()
         SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(date)
+    }
+
+    // Sync Android status bar icon contrast with the active editor paper luminance
+    val view = LocalView.current
+    val isDarkPage = pageColor.isDarkSurface()
+    SideEffect {
+        val activity = context as? android.app.Activity ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        controller.isAppearanceLightStatusBars = !isDarkPage
+        controller.isAppearanceLightNavigationBars = !isDarkPage
+    }
+
+    // Auto-dismiss Save confirmation overlay
+    LaunchedEffect(showSaveSuccessAnim) {
+        if (showSaveSuccessAnim) {
+            delay(850L)
+            showSaveSuccessAnim = false
+        }
     }
 
     // Back handler exits active mini-bar or saves & pops cleanly
@@ -477,13 +509,15 @@ fun NoteEditorScreen(
                     }
 
                     IosPillButton(
-                        text = "Save",
+                        text = if (showSaveSuccessAnim) "Saved ✓" else "Save",
                         onClick = {
                             haptics.success()
+                            UiSoundPlayer.playSaveChime(context)
+                            showSaveSuccessAnim = true
                             onSave(draft, false)
                         },
-                        containerColor = ink,
-                        contentColor = pageColor,
+                        containerColor = if (showSaveSuccessAnim) Color(0xFF22C55E) else ink,
+                        contentColor = if (showSaveSuccessAnim) Color.White else pageColor,
                         testTag = "editor_save_button"
                     )
                 }
@@ -991,6 +1025,28 @@ fun NoteEditorScreen(
                                                         haptics.toggle()
                                                     }
                                                 )
+                                                // Prominent ✓ Tick button to confirm & dismiss selection blur
+                                                Surface(
+                                                    onClick = {
+                                                        haptics.success()
+                                                        focusedHighlightBlockId = null
+                                                    },
+                                                    shape = CircleShape,
+                                                    color = SolarYellow,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(34.dp)
+                                                        .testTag("selection_blur_tick_button")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = "Confirm selection",
+                                                            tint = Color(0xFF141414),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1591,10 +1647,10 @@ fun NoteEditorScreen(
                                         iconAnimStyle = IconAnimStyle.BOUNCE,
                                         testTag = "editor_add_text_button"
                                     )
-                                    // Camera / Photo Picker
+                                    // Gallery Photo Picker
                                     CircleIconActionButton(
-                                        icon = Icons.Rounded.CameraAlt,
-                                        contentDescription = "Add photos",
+                                        icon = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = "Add photos from gallery",
                                         onClick = {
                                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                         },
@@ -1602,9 +1658,25 @@ fun NoteEditorScreen(
                                         iconColor = Color.White,
                                         borderColor = Color.Transparent,
                                         visualSize = 42.dp,
+                                        iconSize = 19.dp,
+                                        iconAnimStyle = IconAnimStyle.BOUNCE,
+                                        testTag = "editor_gallery_button"
+                                    )
+                                    // Live CameraX Photo Capture
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.CameraAlt,
+                                        contentDescription = "Take live photo",
+                                        onClick = {
+                                            haptics.tap()
+                                            showLiveCamera = true
+                                        },
+                                        containerColor = SolarYellow,
+                                        iconColor = Color(0xFF141414),
+                                        borderColor = Color.Transparent,
+                                        visualSize = 42.dp,
                                         iconSize = 20.dp,
                                         iconAnimStyle = IconAnimStyle.BOUNCE,
-                                        testTag = "editor_camera_button"
+                                        testTag = "editor_live_camera_button"
                                     )
                                     // Brush / Scribble Mode
                                     CircleIconActionButton(
@@ -1829,29 +1901,36 @@ fun NoteEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Font family selector chips (Sans / Serif / Mono)
-                                    listOf(
-                                        "sans" to "Sans",
-                                        "serif" to "Serif",
-                                        "mono" to "Mono"
-                                    ).forEach { (key, label) ->
-                                        val selected = activeFontStyle == key
+                                    // All 12 bundled custom font options
+                                    ALL_BENTOKI_FONTS.forEach { fontOpt ->
+                                        val key = fontOpt.key
+                                        val selected = activeFontStyle.equals(key, ignoreCase = true) ||
+                                            (activeFontStyle == "sans" && key == "jakarta")
                                         Box(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(if (selected) Color.White else Color(0xFF26262C))
+                                                .background(if (selected) SolarYellow else Color(0xFF26262C))
                                                 .clickable {
                                                     haptics.tick()
                                                     activeFontStyle = key
-                                                    mutate { n -> n.copy(blocks = n.blocks.map { it.copy(fontStyle = key) }) }
+                                                    val targetBlockId = focusedHighlightBlockId
+                                                    mutate { n ->
+                                                        if (targetBlockId != null) {
+                                                            n.copy(blocks = n.blocks.map {
+                                                                if (it.id == targetBlockId) it.copy(fontStyle = key) else it
+                                                            })
+                                                        } else {
+                                                            n.copy(blocks = n.blocks.map { it.copy(fontStyle = key) })
+                                                        }
+                                                    }
                                                 }
                                                 .padding(horizontal = 13.dp, vertical = 8.dp)
                                                 .testTag("editor_font_$key")
                                         ) {
                                             Text(
-                                                text = label,
+                                                text = fontOpt.label,
                                                 color = if (selected) Color(0xFF141416) else Color.White,
-                                                fontFamily = editorFontFamily(key),
+                                                fontFamily = fontOpt.family,
                                                 style = MaterialTheme.typography.labelLarge.copy(
                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                                 )
@@ -2091,5 +2170,84 @@ fun NoteEditorScreen(
                 TextButton(onClick = onClearAiSummary) { Text("Done") }
             }
         )
+    }
+
+    if (showLiveCamera) {
+        LiveCameraDialog(
+            onPhotoCaptured = { savedPath ->
+                showLiveCamera = false
+                mutate { n ->
+                    n.copy(
+                        coverImageRef = n.coverImageRef ?: savedPath,
+                        blocks = n.blocks + NoteBlock(
+                            type = "image",
+                            imageRefs = listOf(savedPath),
+                            pageIndex = pagerState.currentPage
+                        )
+                    )
+                }
+                haptics.success()
+            },
+            onDismiss = { showLiveCamera = false }
+        )
+    }
+
+    // Animated Save Confirmation Overlay
+    if (showSaveSuccessAnim) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showSaveSuccessAnim = false }
+        ) {
+            SaveConfirmationBadge()
+        }
+    }
+}
+
+@Composable
+private fun SaveConfirmationBadge() {
+    val scale = remember { Animatable(0.5f) }
+    LaunchedEffect(Unit) {
+        scale.animateTo(
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.spring(
+                dampingRatio = 0.52f,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+            )
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = Color(0xF0141418),
+        border = BorderStroke(1.5.dp, Color(0xFF22C55E)),
+        shadowElevation = 18.dp,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 36.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Saved",
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Text(
+                text = "Note Saved!",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White
+            )
+        }
     }
 }

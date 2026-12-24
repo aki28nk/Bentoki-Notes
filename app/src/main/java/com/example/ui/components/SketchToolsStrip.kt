@@ -124,175 +124,131 @@ fun PencilKitFloatingDock(
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    val activeToolSpec = ALL_SKETCH_TOOLS.firstOrNull {
+        if (showRuler && selectedTip == "ruler") it.id == "ruler" else it.id == selectedTip
+    }
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .height(82.dp)
-            .shadow(16.dp, RoundedCornerShape(41.dp), ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.18f)),
-        shape = RoundedCornerShape(41.dp),
-        color = Color(0xFCF8F8FA),
-        border = BorderStroke(1.dp, Color(0xFFE4E6EB))
+            .padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-            // Subtle top grab handle pill
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 5.dp)
-                    .width(34.dp)
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFD1D5DB))
-            )
+        // Floating pop-up pill naming the currently selected pen/pencil/brush
+        if (activeToolSpec != null) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xF0141418),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier.testTag("selected_tool_popup_label")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (activeToolSpec.id == "eraser") Color(0xFFF18D8D) else brushColor)
+                    )
+                    Text(
+                        text = activeToolSpec.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+            }
+        }
 
-            Row(
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    18.dp,
+                    RoundedCornerShape(32.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.22f),
+                    spotColor = Color.Black.copy(alpha = 0.18f)
+                ),
+            shape = RoundedCornerShape(32.dp),
+            color = Color(0xFCF8F8FA),
+            border = BorderStroke(1.dp, Color(0xFFE4E6EB))
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight()
-                    .padding(start = 10.dp, end = 10.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Undo & Redo circular buttons
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    Surface(
-                        onClick = onUndo,
-                        enabled = canUndo,
-                        shape = CircleShape,
-                        color = Color(0xFFEEEEF1),
-                        modifier = Modifier.size(34.dp).testTag("editor_draw_undo")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Undo,
-                                contentDescription = "Undo stroke",
-                                tint = if (canUndo) Color(0xFF1F2937) else Color(0xFFB4B8C2),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = onRedo,
-                        enabled = canRedo,
-                        shape = CircleShape,
-                        color = Color(0xFFEEEEF1),
-                        modifier = Modifier.size(34.dp).testTag("editor_draw_redo")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Redo,
-                                contentDescription = "Redo stroke",
-                                tint = if (canRedo) Color(0xFF1F2937) else Color(0xFFB4B8C2),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                // SINGLE horizontally-scrollable row of realistic white-barrel vertical instruments
-                Row(
+                // Subtle grab handle
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    ALL_SKETCH_TOOLS.forEach { tool ->
-                        val isRuler = tool.id == "ruler"
-                        val selected = if (isRuler) showRuler else selectedTip == tool.id
-                        val liftY by animateDpAsState(
-                            targetValue = if (selected) (-10).dp else 2.dp,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMediumLow),
-                            label = "dock_lift_${tool.id}"
-                        )
-                        val scale by animateFloatAsState(
-                            targetValue = if (selected) 1.07f else 0.96f,
-                            animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
-                            label = "dock_scale_${tool.id}"
-                        )
-                        val inkColorForTool = when {
-                            tool.id == "eraser" -> Color(0xFFF18D8D)
-                            tool.id == "highlighter" -> Color(0xFFFACC15)
-                            tool.id == "color_pencil" && selected -> brushColor
-                            tool.id == "crayon" && selected -> brushColor
-                            tool.id == "pen" && selected -> brushColor
-                            tool.id == "fountain" && selected -> brushColor
-                            tool.id == "fineliner" && selected -> brushColor
-                            tool.id == "marker" && selected -> brushColor
-                            tool.id == "spray" && selected -> brushColor
-                            tool.id.startsWith("stamp_") -> Color(tool.accentHex)
-                            else -> Color(tool.accentHex)
-                        }
+                        .align(Alignment.CenterHorizontally)
+                        .width(36.dp)
+                        .height(3.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFD1D5DB))
+                )
 
-                        Box(
-                            modifier = Modifier
-                                .width(38.dp)
-                                .height(68.dp)
-                                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                                .clickable {
-                                    if (isRuler) onToggleRuler() else onSelectTip(tool.id)
-                                }
-                                .testTag("sketch_tool_${tool.id}"),
-                            contentAlignment = Alignment.BottomCenter
+                // Top utility row: Undo/Redo • Quick Color Dots + Rainbow Wheel • Shapes / Options / Done
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = onUndo,
+                            enabled = canUndo,
+                            shape = CircleShape,
+                            color = Color(0xFFEEEEF1),
+                            modifier = Modifier.size(36.dp).testTag("editor_draw_undo")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .offset(y = liftY)
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                    }
-                            ) {
-                                RealisticVerticalInstrument(
-                                    tipId = tool.id,
-                                    inkColor = inkColorForTool,
-                                    isSelected = selected,
-                                    modifier = Modifier.width(30.dp).height(62.dp)
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Undo,
+                                    contentDescription = "Undo stroke",
+                                    tint = if (canUndo) Color(0xFF1F2937) else Color(0xFFB4B8C2),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onRedo,
+                            enabled = canRedo,
+                            shape = CircleShape,
+                            color = Color(0xFFEEEEF1),
+                            modifier = Modifier.size(36.dp).testTag("editor_draw_redo")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Redo,
+                                    contentDescription = "Redo stroke",
+                                    tint = if (canRedo) Color(0xFF1F2937) else Color(0xFFB4B8C2),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
-                }
 
-                // Vertical hairline divider
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 6.dp)
-                        .width(1.dp)
-                        .height(48.dp)
-                        .background(Color(0xFFE0E2E8))
-                )
-
-                // 2x3 quick color grid + Rainbow Color Wheel matching the reference image!
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        QUICK_DOCK_COLORS.take(3).forEach { col ->
+                    // Inline quick color dots + Rainbow wheel
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        QUICK_DOCK_COLORS.forEach { col ->
                             DockColorDot(
                                 color = col,
                                 selected = colorsClose(brushColor, col),
                                 onClick = { onSelectColor(col) }
                             )
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        QUICK_DOCK_COLORS.drop(3).forEach { col ->
-                            DockColorDot(
-                                color = col,
-                                selected = colorsClose(brushColor, col),
-                                onClick = { onSelectColor(col) }
-                            )
-                        }
-                        // Rainbow conic color wheel dot
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -316,59 +272,119 @@ fun PencilKitFloatingDock(
                                 .testTag("dock_color_wheel")
                         )
                     }
-                }
 
-                // Right circular actions: Shapes/More (opens brush size & opacity panel) + Done
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(end = 4.dp)
-                ) {
-                    Surface(
-                        onClick = onToggleShapePicker,
-                        shape = CircleShape,
-                        color = if (showShapePicker) Color(0xFF141416) else Color(0xFFEEEEF1),
-                        modifier = Modifier.size(28.dp).testTag("dock_shapes_button")
+                    // Shapes, Brush Options, Done
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Category,
-                                contentDescription = "Shapes",
-                                tint = if (showShapePicker) Color.White else Color(0xFF4B5563),
-                                modifier = Modifier.size(15.dp)
-                            )
+                        Surface(
+                            onClick = onToggleShapePicker,
+                            shape = CircleShape,
+                            color = if (showShapePicker) Color(0xFF141416) else Color(0xFFEEEEF1),
+                            modifier = Modifier.size(32.dp).testTag("dock_shapes_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Category,
+                                    contentDescription = "Shapes",
+                                    tint = if (showShapePicker) Color.White else Color(0xFF4B5563),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onToggleBrushPanel,
+                            shape = CircleShape,
+                            color = if (showBrushPanel) Color(0xFF141416) else Color(0xFFEEEEF1),
+                            modifier = Modifier.size(32.dp).testTag("dock_options_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.MoreHoriz,
+                                    contentDescription = "Brush size and opacity",
+                                    tint = if (showBrushPanel) Color.White else Color(0xFF4B5563),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onDone,
+                            shape = CircleShape,
+                            color = Color(0xFF141416),
+                            modifier = Modifier.size(34.dp).testTag("editor_draw_done")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Done drawing",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
-                    Surface(
-                        onClick = onToggleBrushPanel,
-                        shape = CircleShape,
-                        color = if (showBrushPanel) Color(0xFF141416) else Color(0xFFEEEEF1),
-                        modifier = Modifier.size(28.dp).testTag("dock_options_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.MoreHoriz,
-                                contentDescription = "Brush size and opacity",
-                                tint = if (showBrushPanel) Color.White else Color(0xFF4B5563),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
                 }
 
-                Surface(
-                    onClick = onDone,
-                    shape = CircleShape,
-                    color = Color(0xFF141416),
-                    modifier = Modifier.size(34.dp).testTag("editor_draw_done")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Done drawing",
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp)
-                        )
+                // Wide 2-row NON-scrolling tool palette: all pens, pencils, brushes & stamps visible at once!
+                val rowSplit = (ALL_SKETCH_TOOLS.size + 1) / 2
+                val toolRows = listOf(ALL_SKETCH_TOOLS.take(rowSplit), ALL_SKETCH_TOOLS.drop(rowSplit))
+                toolRows.forEach { toolsInRow ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        toolsInRow.forEach { tool ->
+                            val isRuler = tool.id == "ruler"
+                            val selected = if (isRuler) showRuler else selectedTip == tool.id
+                            val liftY by animateDpAsState(
+                                targetValue = if (selected) (-16).dp else 2.dp,
+                                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMediumLow),
+                                label = "dock_lift_${tool.id}"
+                            )
+                            val scale by animateFloatAsState(
+                                targetValue = if (selected) 1.22f else 0.94f,
+                                animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
+                                label = "dock_scale_${tool.id}"
+                            )
+                            val inkColorForTool = when {
+                                tool.id == "eraser" -> Color(0xFFF18D8D)
+                                tool.id == "highlighter" -> Color(0xFFFACC15)
+                                tool.id in setOf("color_pencil", "crayon", "pen", "fountain", "fineliner", "marker", "spray") && selected -> brushColor
+                                else -> Color(tool.accentHex)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) Color(0x180A84FF) else Color.Transparent)
+                                    .clickable {
+                                        if (isRuler) onToggleRuler() else onSelectTip(tool.id)
+                                    }
+                                    .testTag("sketch_tool_${tool.id}"),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(y = liftY)
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                        }
+                                ) {
+                                    RealisticVerticalInstrument(
+                                        tipId = tool.id,
+                                        inkColor = inkColorForTool,
+                                        isSelected = selected,
+                                        modifier = Modifier.width(28.dp).height(54.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

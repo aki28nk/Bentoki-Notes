@@ -51,6 +51,7 @@ import com.example.util.LocalHaptics
 @Composable
 fun AiNoteBuilderSheet(
     isBusy: Boolean,
+    errorMessage: String? = null,
     initialPrompt: String = "",
     onGenerateNote: (prompt: String) -> Unit,
     onDismiss: () -> Unit
@@ -161,6 +162,22 @@ fun AiNoteBuilderSheet(
                 ),
                 modifier = Modifier.fillMaxWidth().testTag("ai_note_builder_input")
             )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0x28FF6B57),
+                    border = BorderStroke(1.dp, Color(0x66FF6B57)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = Color(0xFFFFB4A8),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
 
             Button(
                 onClick = {

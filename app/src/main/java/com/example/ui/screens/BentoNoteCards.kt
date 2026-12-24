@@ -72,6 +72,7 @@ import com.example.util.ImageStorageHelper
 import com.example.util.LocalHaptics
 import java.io.File
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CollectionBannerCard(
     note: NoteDocument,
@@ -79,24 +80,49 @@ fun CollectionBannerCard(
     onOpen: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDeleteSnap: () -> Unit,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onEnterSelection: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
     val bg = parseHexColor(note.colorTheme)
     val ink = bg.contrastingInk()
     val muted = bg.contrastingMutedInk()
+    val cardScale by animateFloatAsState(
+        targetValue = if (isSelected) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "col_select_scale"
+    )
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .testTag("collection_card_${note.id}")
             .clip(RoundedCornerShape(32.dp))
-            .clickable {
-                haptics.tap()
-                onOpen()
-            },
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) {
+                        haptics.tick()
+                        onToggleSelect()
+                    } else {
+                        haptics.tap()
+                        onOpen()
+                    }
+                },
+                onLongClick = {
+                    haptics.toggle()
+                    if (isSelectionMode) onToggleSelect() else onEnterSelection()
+                }
+            ),
         shape = RoundedCornerShape(32.dp),
-        color = bg
+        color = bg,
+        border = if (isSelected) BorderStroke(2.5.dp, Color(0xFFF8D856)) else null
     ) {
         Column {
             // Subtle top handle notch echoing the reference
@@ -127,35 +153,39 @@ fun CollectionBannerCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$itemCount Notes",
+                        text = "$itemCount Items",
                         style = MaterialTheme.typography.labelSmall,
                         color = muted
                     )
                     Text(
-                        text = note.title.ifBlank { "Collection" },
+                        text = note.title.ifBlank { "Folder" },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DeleteBadgeButton(
-                        ink = ink,
-                        testTag = "delete_card_${note.id}",
-                        onClick = {
-                            haptics.snapDelete()
-                            onDeleteSnap()
-                        }
-                    )
-                    HeartBadgeButton(
-                        favorite = note.favorite,
-                        ink = ink,
-                        onClick = {
-                            haptics.toggle()
-                            onToggleFavorite()
-                        }
-                    )
+                if (isSelectionMode) {
+                    SelectionCheckBadge(selected = isSelected, ink = ink)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DeleteBadgeButton(
+                            ink = ink,
+                            testTag = "delete_card_${note.id}",
+                            onClick = {
+                                haptics.snapDelete()
+                                onDeleteSnap()
+                            }
+                        )
+                        HeartBadgeButton(
+                            favorite = note.favorite,
+                            ink = ink,
+                            onClick = {
+                                haptics.toggle()
+                                onToggleFavorite()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -170,6 +200,10 @@ fun BentoNoteCard(
     onToggleFavorite: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onDeleteSnap: () -> Unit,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onEnterSelection: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
@@ -177,25 +211,40 @@ fun BentoNoteCard(
     val ink = bg.contrastingInk()
     val muted = bg.contrastingMutedInk()
     val isCoral = note.colorTheme.equals("#E67550", ignoreCase = true)
+    val cardScale by animateFloatAsState(
+        targetValue = if (isSelected) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "note_select_scale"
+    )
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .animateContentSize()
             .testTag("note_card_${note.id}")
             .clip(RoundedCornerShape(28.dp))
             .combinedClickable(
                 onClick = {
-                    haptics.tap()
-                    onOpen()
+                    if (isSelectionMode) {
+                        haptics.tick()
+                        onToggleSelect()
+                    } else {
+                        haptics.tap()
+                        onOpen()
+                    }
                 },
                 onLongClick = {
-                    haptics.snapDelete()
-                    onDeleteSnap()
+                    haptics.toggle()
+                    if (isSelectionMode) onToggleSelect() else onEnterSelection()
                 }
             ),
         shape = RoundedCornerShape(28.dp),
-        color = bg
+        color = bg,
+        border = if (isSelected) BorderStroke(2.5.dp, Color(0xFFF8D856)) else null
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Subtle top handle notch matching visual reference
@@ -252,14 +301,18 @@ fun BentoNoteCard(
                         )
                     }
                 }
-                HeartBadgeButton(
-                    favorite = note.favorite,
-                    ink = ink,
-                    onClick = {
-                        haptics.toggle()
-                        onToggleFavorite()
-                    }
-                )
+                if (isSelectionMode) {
+                    SelectionCheckBadge(selected = isSelected, ink = ink)
+                } else {
+                    HeartBadgeButton(
+                        favorite = note.favorite,
+                        ink = ink,
+                        onClick = {
+                            haptics.toggle()
+                            onToggleFavorite()
+                        }
+                    )
+                }
             }
 
             val hasImage = !note.coverImageRef.isNullOrBlank() || note.blocks.any { it.imageRefs.isNotEmpty() }
@@ -432,6 +485,44 @@ fun BentoNoteCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SelectionCheckBadge(
+    selected: Boolean,
+    ink: Color
+) {
+    val popScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 0.94f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "selection_check_scale"
+    )
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = popScale
+                scaleY = popScale
+            }
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(if (selected) Color(0xFFF8D856) else Color.White.copy(alpha = 0.2f))
+            .border(
+                width = if (selected) 0.dp else 1.8.dp,
+                color = if (selected) Color.Transparent else ink.copy(alpha = 0.65f),
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = Color(0xFF141414),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

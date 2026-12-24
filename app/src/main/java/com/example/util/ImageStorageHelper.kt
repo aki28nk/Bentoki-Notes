@@ -62,7 +62,9 @@ object ImageStorageHelper {
         topFrac: Float,
         rightFrac: Float,
         bottomFrac: Float,
-        rotationDegrees: Float = 0f
+        rotationDegrees: Float = 0f,
+        removeBg: Boolean = false,
+        bgSensitivity: Float = 0.28f
     ): String? = withContext(Dispatchers.IO) {
         try {
             val loaded = loadBitmap(context, sourceRef) ?: return@withContext null
@@ -86,17 +88,172 @@ object ImageStorageHelper {
                 return@withContext null
             }
             val cropped = Bitmap.createBitmap(srcBmp, x, y, cropW, cropH)
-            val dir = File(context.filesDir, "note_images").apply { mkdirs() }
-            val outFile = File(dir, "crop_${UUID.randomUUID()}.jpg")
-            FileOutputStream(outFile).use { fos ->
-                cropped.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+            if (cropped != srcBmp) srcBmp.recycle()
+
+            val finalBmp = if (removeBg) {
+                val cutout = removeBackgroundBitmap(cropped, bgSensitivity)
+                if (cutout != cropped) cropped.recycle()
+                cutout
+            } else {
+                cropped
             }
-            if (cropped != srcBmp) cropped.recycle()
-            srcBmp.recycle()
+
+            val dir = File(context.filesDir, "note_images").apply { mkdirs() }
+            val ext = if (removeBg) "png" else "jpg"
+            val outFile = File(dir, "crop_${UUID.randomUUID()}.$ext")
+            FileOutputStream(outFile).use { fos ->
+                if (removeBg) {
+                    finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                } else {
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                }
+            }
+            finalBmp.recycle()
             outFile.absolutePath
         } catch (_: Exception) {
             null
         }
+    }
+
+    suspend fun removeBackground(
+        context: Context,
+        sourceRef: String,
+        sensitivity: Float = 0.28f
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val loaded = loadBitmap(context, sourceRef) ?: return@withContext null
+            val result = removeBackgroundBitmap(loaded, sensitivity)
+            if (result != loaded) loaded.recycle()
+            val dir = File(context.filesDir, "note_images").apply { mkdirs() }
+            val outFile = File(dir, "cutout_${UUID.randomUUID()}.png")
+            FileOutputStream(outFile).use { fos ->
+                result.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            }
+            result.recycle()
+            outFile.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun removeBackgroundBitmap(source: Bitmap, sensitivity: Float = 0.28f): Bitmap {
+        // Cap max processing size for instant responsiveness on phone CPUs
+        val maxSide = 960
+        val scale = if (maxOf(source.width, source.height) > maxSide) {
+            maxSide.toFloat() / maxOf(source.width, source.height).toFloat()
+        } else 1f
+        val targetW = (source.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (source.height * scale).toInt().coerceAtLeast(1)
+        val working = if (scale < 1f) {
+            Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+
+        val w = working.width
+        val h = working.height
+        val pixels = IntArray(w * h)
+        working.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        // Sample average color from the 4 corners + edge midpoints
+        val sampleCoords = listOf(
+            0 to 0, (w - 1) to 0, 0 to (h - 1), (w - 1) to (h - 1),
+            w / 2 to 0, w / 2 to (h - 1), 0 to h / 2, (w - 1) to h / 2
+        )
+        val cornerColors = sampleCoords.map { (sx, sy) ->
+            pixels[sy.coerceIn(0, h - 1) * w + sx.coerceIn(0, w - 1)]
+        }
+
+        fun colorDist(c1: Int, c2: Int): Float {
+            val r1 = (c1 ushr 16) and 0xFF
+            val g1 = (c1 ushr 8) and 0xFF
+            val b1 = c1 and 0xFF
+            val r2 = (c2 ushr 16) and 0xFF
+            val g2 = (c2 ushr 8) and 0xFF
+            val b2 = c2 and 0xFF
+            val dr = r1 - r2
+            val dg = g1 - g2
+            val db = b1 - b2
+            // Weighted perceptual distance (max ~765)
+            return kotlin.math.sqrt((2.0 * dr * dr + 4.0 * dg * dg + 3.0 * db * db)).toFloat() / 765f
+        }
+
+        val threshold = sensitivity.coerceIn(0.06f, 0.72f)
+        val featherRange = (threshold * 0.45f).coerceAtLeast(0.04f)
+        val visited = BooleanArray(w * h)
+        val bgMask = ByteArray(w * h) // 0 = keep, 1 = transparent, 2 = feather
+        val queue = IntArray(w * h)
+        var head = 0
+        var tail = 0
+
+        fun minDistToSamples(pixel: Int): Float {
+            var best = 1f
+            for (s in cornerColors) {
+                val d = colorDist(pixel, s)
+                if (d < best) best = d
+            }
+            return best
+        }
+
+        // Seed BFS flood-fill from image borders where pixels resemble corner background
+        fun seed(px: Int, py: Int) {
+            val idx = py * w + px
+            if (visited[idx]) return
+            if (minDistToSamples(pixels[idx]) <= threshold) {
+                visited[idx] = true
+                bgMask[idx] = 1
+                queue[tail++] = idx
+            }
+        }
+        for (px in 0 until w) {
+            seed(px, 0)
+            seed(px, h - 1)
+        }
+        for (py in 0 until h) {
+            seed(0, py)
+            seed(w - 1, py)
+        }
+
+        while (head < tail) {
+            val cur = queue[head++]
+            val cx = cur % w
+            val cy = cur / w
+            val neighbors = intArrayOf(
+                if (cx > 0) cur - 1 else -1,
+                if (cx < w - 1) cur + 1 else -1,
+                if (cy > 0) cur - w else -1,
+                if (cy < h - 1) cur + w else -1
+            )
+            for (n in neighbors) {
+                if (n < 0 || visited[n]) continue
+                val d = minDistToSamples(pixels[n])
+                if (d <= threshold) {
+                    visited[n] = true
+                    bgMask[n] = 1
+                    queue[tail++] = n
+                } else if (d <= threshold + featherRange) {
+                    visited[n] = true
+                    bgMask[n] = 2
+                }
+            }
+        }
+
+        for (i in pixels.indices) {
+            when (bgMask[i].toInt()) {
+                1 -> pixels[i] = pixels[i] and 0x00FFFFFF
+                2 -> {
+                    val d = minDistToSamples(pixels[i])
+                    val alphaFrac = ((d - threshold) / featherRange).coerceIn(0f, 1f)
+                    val newAlpha = (alphaFrac * 255f).toInt()
+                    pixels[i] = (newAlpha shl 24) or (pixels[i] and 0x00FFFFFF)
+                }
+            }
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        if (working != source) working.recycle()
+        return out
     }
 
     fun loadBitmap(context: Context, ref: String): Bitmap? {

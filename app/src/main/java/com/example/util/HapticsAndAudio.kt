@@ -206,6 +206,87 @@ object UiSoundPlayer {
         )
     }
 
+    fun playSaveChime(context: Context) {
+        if (!enabled) return
+        Thread {
+            playNotes(
+                notes = listOf(
+                    523.25f to 70,  // C5
+                    659.25f to 70,  // E5
+                    1046.50f to 160 // C6
+                ),
+                gapMs = 14,
+                gain = 0.22f
+            )
+        }.start()
+    }
+
+    fun playTrashCrumple(context: Context) {
+        if (!enabled) return
+        Thread {
+            try {
+                val sampleRate = 22050
+                val durationMs = 180
+                val numSamples = (sampleRate * durationMs) / 1000
+                val pcm = ShortArray(numSamples)
+                var lp = 0f
+                for (i in 0 until numSamples) {
+                    val t = i.toFloat() / numSamples
+                    val burst = when {
+                        t < 0.28f -> sin(Math.PI * (t / 0.28f)).toFloat()
+                        t < 0.62f -> sin(Math.PI * ((t - 0.28f) / 0.34f)).toFloat() * 0.8f
+                        else -> exp(-(t - 0.62f) * 8f) * 0.55f
+                    }
+                    val noise = Random.nextFloat() * 2f - 1f
+                    lp = lp * 0.55f + noise * 0.45f
+                    val crinkle = (noise - lp) * 0.68f + lp * 0.32f
+                    val thud = if (t > 0.6f) sin(2.0 * Math.PI * 115.0 * (t - 0.6f)).toFloat() * exp(-(t - 0.6f) * 14f) * 0.45f else 0f
+                    val sample = (crinkle * burst * 0.36f + thud)
+                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                writeAndPlay(pcm, sampleRate, durationMs)
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
+    suspend fun playSantaHoHoHo() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        try {
+            // Deep jovial 3-beat "HO! HO! HO!" bass formant bounce
+            val sampleRate = 22050
+            val beatMs = 260
+            val gapMs = 85
+            val totalMs = beatMs * 3 + gapMs * 2
+            val totalSamples = (sampleRate * totalMs) / 1000
+            val pcm = ShortArray(totalSamples)
+            val baseFreqs = listOf(128.0, 118.0, 108.0)
+            var cursor = 0
+            for (beat in baseFreqs.indices) {
+                val baseF = baseFreqs[beat]
+                val count = (sampleRate * beatMs) / 1000
+                var phase = 0.0
+                for (i in 0 until count) {
+                    if (cursor >= pcm.size) break
+                    val t = i.toFloat() / count
+                    val env = sin(Math.PI * t.coerceIn(0f, 1f)).toFloat() * exp(-t * 1.4f)
+                    val pitchBend = 1.0 - 0.16 * t
+                    val freq = baseF * pitchBend
+                    phase += (2.0 * Math.PI * freq) / sampleRate
+                    val breath = (Random.nextFloat() * 2f - 1f) * 0.12f * exp(-t * 5f)
+                    val voice = (sin(phase) * 0.58 + sin(phase * 2.0) * 0.28 + sin(phase * 3.0) * 0.14).toFloat()
+                    val sample = (voice + breath) * env * 0.42f
+                    pcm[cursor++] = (sample * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                cursor += (sampleRate * gapMs) / 1000
+            }
+            writeAndPlay(pcm, sampleRate, totalMs)
+        } catch (_: Exception) {
+        }
+    }
+
     suspend fun playTrashCrumple() = withContext(Dispatchers.IO) {
         if (!enabled) return@withContext
         try {

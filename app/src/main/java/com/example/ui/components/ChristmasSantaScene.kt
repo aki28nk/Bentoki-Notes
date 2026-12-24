@@ -47,14 +47,20 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -299,12 +305,50 @@ fun SantaChariotFlightOverlay(
 ) {
     if (!active) return
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var showElfPopup by remember { mutableStateOf(false) }
+
+    // Deep jolly Santa voice via TextToSpeech with synthesized Ho-Ho-Ho fallback
+    var santaTts by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(active) {
+        var ttsInstance: TextToSpeech? = null
+        try {
+            ttsInstance = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val tts = ttsInstance ?: return@TextToSpeech
+                    tts.language = Locale.US
+                    tts.setPitch(0.58f)
+                    tts.setSpeechRate(0.84f)
+                    tts.speak(
+                        "Ho! Ho! Ho! Merry Christmas! I got your wish letter!",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "santa_hohoho"
+                    )
+                } else {
+                    scope.launch { com.example.util.UiSoundPlayer.playSantaHoHoHo() }
+                }
+            }
+            santaTts = ttsInstance
+        } catch (_: Exception) {
+            scope.launch { com.example.util.UiSoundPlayer.playSantaHoHoHo() }
+        }
+        onDispose {
+            try {
+                ttsInstance?.stop()
+                ttsInstance?.shutdown()
+            } catch (_: Exception) {
+            }
+            santaTts = null
+        }
+    }
 
     LaunchedEffect(active) {
         progress.snapTo(0f)
         showElfPopup = false
+        launch { com.example.util.UiSoundPlayer.playSleighBells() }
         progress.animateTo(1f, animationSpec = tween(durationMillis = 3600, easing = FastOutSlowInEasing))
         showElfPopup = true
     }

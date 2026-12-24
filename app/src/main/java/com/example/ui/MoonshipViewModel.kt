@@ -124,6 +124,11 @@ class MoonshipViewModel(
     private val _aiSummaryResult = MutableStateFlow<String?>(null)
     val aiSummaryResult: StateFlow<String?> = _aiSummaryResult.asStateFlow()
 
+    private val _aiBuilderError = MutableStateFlow<String?>(null)
+    val aiBuilderError: StateFlow<String?> = _aiBuilderError.asStateFlow()
+
+    private val _collectionStack = MutableStateFlow<List<String>>(emptyList())
+
     private val _aiVoiceAnalysis = MutableStateFlow<VoiceAiAnalysis?>(null)
     val aiVoiceAnalysis: StateFlow<VoiceAiAnalysis?> = _aiVoiceAnalysis.asStateFlow()
 
@@ -213,11 +218,28 @@ class MoonshipViewModel(
 
     fun selectCategory(slug: String) {
         _selectedCategorySlug.value = slug
+        _collectionStack.value = emptyList()
         _activeCollectionId.value = null
     }
 
     fun openCollection(collectionId: String?) {
-        _activeCollectionId.value = collectionId
+        if (collectionId == null) {
+            val stack = _collectionStack.value
+            if (stack.size > 1) {
+                val parent = stack.dropLast(1)
+                _collectionStack.value = parent
+                _activeCollectionId.value = parent.lastOrNull()
+            } else {
+                _collectionStack.value = emptyList()
+                _activeCollectionId.value = null
+            }
+        } else {
+            val stack = _collectionStack.value
+            if (stack.lastOrNull() != collectionId) {
+                _collectionStack.value = stack + collectionId
+            }
+            _activeCollectionId.value = collectionId
+        }
     }
 
     fun updateSearch(query: String) {
@@ -230,6 +252,10 @@ class MoonshipViewModel(
 
     fun clearAiSummary() {
         _aiSummaryResult.value = null
+    }
+
+    fun clearAiBuilderError() {
+        _aiBuilderError.value = null
     }
 
     fun clearVoiceAnalysis() {
@@ -245,6 +271,7 @@ class MoonshipViewModel(
     fun setGlassBorderGlow(value: Float) = viewModelScope.launch { preferences.setGlassBorderGlow(value) }
     fun setGlassColorMode(mode: String) = viewModelScope.launch { preferences.setGlassColorMode(mode) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
+    fun setAppFont(fontKey: String) = viewModelScope.launch { preferences.setAppFont(fontKey) }
     fun skipUpdateVersion(version: String) = viewModelScope.launch {
         preferences.setSkippedUpdateVersion(version)
         _bannerMessage.value = "Skipped update v$version"
@@ -477,6 +504,64 @@ class MoonshipViewModel(
             return@launch
         }
         repository.permanentlyDeleteNote(noteId).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun emptyTrash(trashedNotes: List<NoteDocument>) = viewModelScope.launch {
+        val ids = trashedNotes.map { it.id }
+        if (ids.isEmpty()) return@launch
+        if (isGuest || repository == null) {
+            val idSet = ids.toSet()
+            guestNotesFlow.update { list -> list.filterNot { it.id in idSet } }
+            _bannerMessage.value = "Trash emptied"
+            return@launch
+        }
+        repository.emptyTrash(ids)
+            .onSuccess { _bannerMessage.value = "Trash emptied" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun moveNotesToFolder(noteIds: List<String>, targetCollectionId: String?) = viewModelScope.launch {
+        val cleanIds = noteIds.distinct().filter { it != targetCollectionId }
+        if (cleanIds.isEmpty()) return@launch
+        if (isGuest || repository == null) {
+            val idSet = cleanIds.toSet()
+            guestNotesFlow.update { list ->
+                list.map { if (it.id in idSet) it.copy(parentCollectionId = targetCollectionId, updatedAt = Timestamp.now()) else it }
+            }
+            _bannerMessage.value = "Moved ${cleanIds.size} item(s)"
+            return@launch
+        }
+        repository.moveNotesToCollection(cleanIds, targetCollectionId)
+            .onSuccess { _bannerMessage.value = "Moved ${cleanIds.size} item(s)" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun createFolderWithNotes(folderTitle: String, noteIds: List<String>) {
+        createNoteAndOpen(
+            title = folderTitle.trim().ifBlank { "New Folder" },
+            noteType = "collection",
+            colorTheme = "#F5EED8",
+            emojiBadge = "📁"
+        ) { newFolderId ->
+            moveNotesToFolder(noteIds, newFolderId)
+        }
+    }
+
+    fun softDeleteMultipleNotes(notes: List<NoteDocument>) = viewModelScope.launch {
+        val ids = notes.map { it.id }
+        if (ids.isEmpty()) return@launch
+        if (isGuest || repository == null) {
+            val idSet = ids.toSet()
+            val now = Timestamp.now()
+            guestNotesFlow.update { list ->
+                list.map { if (it.id in idSet) it.copy(deletedAt = now, updatedAt = now) else it }
+            }
+            _bannerMessage.value = "Moved ${ids.size} note(s) to Trash"
+            return@launch
+        }
+        repository.softDeleteMultipleNotes(ids)
+            .onSuccess { _bannerMessage.value = "Moved ${ids.size} note(s) to Trash" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
     }
 
     fun createCategory(name: String, emoji: String, colorHex: String) = viewModelScope.launch {
@@ -731,6 +816,8 @@ class MoonshipViewModel(
         if (_isAiBusy.value) return
         viewModelScope.launch {
             _isAiBusy.value = true
+            _aiSummaryResult.value = null
+            _bannerMessage.value = "Summarizing with Gemini…"
             val content = buildString {
                 note.checklistItems.forEach { append("- [${if (it.done) "x" else " "}] ${it.text}\n") }
                 note.blocks.forEach {
@@ -744,7 +831,9 @@ class MoonshipViewModel(
                     saveNote(note.copy(aiSummary = summary), isAutoDraft = false)
                 }
                 .onFailure { err ->
-                    _bannerMessage.value = "AI Summary failed: ${err.localizedMessage}"
+                    val msg = err.localizedMessage ?: "AI summary failed."
+                    _aiSummaryResult.value = "⚠️ $msg"
+                    _bannerMessage.value = msg
                 }
             _isAiBusy.value = false
         }
@@ -781,6 +870,7 @@ class MoonshipViewModel(
         if (_isAiBusy.value || promptText.isBlank()) return
         viewModelScope.launch {
             _isAiBusy.value = true
+            _aiBuilderError.value = null
             aiRepository.buildNoteFromPrompt(promptText)
                 .onSuccess { built ->
                     val builtBlocks = mutableListOf<NoteBlock>()
@@ -812,7 +902,9 @@ class MoonshipViewModel(
                     _bannerMessage.value = "AI built \"${built.title}\""
                 }
                 .onFailure { err ->
-                    _bannerMessage.value = "AI note builder failed: ${err.localizedMessage}"
+                    val msg = err.localizedMessage ?: "AI note builder failed."
+                    _aiBuilderError.value = msg
+                    _bannerMessage.value = msg
                 }
             _isAiBusy.value = false
         }

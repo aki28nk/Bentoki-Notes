@@ -486,8 +486,8 @@ class MoonshipRepository(
             payload["favorite"] = note.favorite
             payload["important"] = note.important
             payload["pinned"] = note.pinned
-            note.categoryId?.let { payload["categoryId"] = it.take(128) }
-            note.parentCollectionId?.let { payload["parentCollectionId"] = it.take(128) }
+            payload["categoryId"] = note.categoryId?.take(128) ?: FieldValue.delete()
+            payload["parentCollectionId"] = note.parentCollectionId?.take(128) ?: FieldValue.delete()
         }
 
         db.collection("notes").document(note.id).update(payload).await()
@@ -496,6 +496,57 @@ class MoonshipRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.UPDATE, "notes/${note.id}")
+        Result.failure(e)
+    }
+
+    suspend fun moveNotesToCollection(noteIds: List<String>, targetCollectionId: String?): Result<Unit> = try {
+        val uid = requireUserId()
+        val batch = db.batch()
+        noteIds.distinct().filter { it.isNotBlank() && it != targetCollectionId }.take(50).forEach { id ->
+            val ref = db.collection("notes").document(id)
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            updates["parentCollectionId"] = targetCollectionId?.take(128) ?: FieldValue.delete()
+            batch.update(ref, updates)
+        }
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "notes/batch_move")
+        Result.failure(e)
+    }
+
+    suspend fun softDeleteMultipleNotes(noteIds: List<String>): Result<Unit> = try {
+        requireUserId()
+        val batch = db.batch()
+        noteIds.distinct().filter { it.isNotBlank() }.take(50).forEach { id ->
+            batch.update(
+                db.collection("notes").document(id),
+                mapOf("deletedAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp())
+            )
+        }
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "notes/batch_delete")
+        Result.failure(e)
+    }
+
+    suspend fun emptyTrash(noteIds: List<String>): Result<Unit> = try {
+        requireUserId()
+        val batch = db.batch()
+        noteIds.distinct().filter { it.isNotBlank() }.take(100).forEach { id ->
+            batch.delete(db.collection("notes").document(id))
+        }
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "notes/empty_trash")
         Result.failure(e)
     }
 

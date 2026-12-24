@@ -26,7 +26,8 @@ data class AppPreferences(
     val glassBorderGlow: Float = 0.65f,
     val glassColorMode: String = "white",
     val autoCheckUpdates: Boolean = true,
-    val skippedUpdateVersion: String = ""
+    val skippedUpdateVersion: String = "",
+    val appFont: String = "jakarta"
 )
 
 class MoonshipPreferences(private val context: Context) {
@@ -45,6 +46,7 @@ class MoonshipPreferences(private val context: Context) {
         val GLASS_COLOR_MODE = stringPreferencesKey("glass_color_mode_v2")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
+        val APP_FONT = stringPreferencesKey("app_font")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.moonshipDataStore.data.map { prefs ->
@@ -62,7 +64,8 @@ class MoonshipPreferences(private val context: Context) {
             glassBorderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: 0.65f,
             glassColorMode = prefs[Keys.GLASS_COLOR_MODE] ?: "white",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: ""
+            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: "",
+            appFont = prefs[Keys.APP_FONT] ?: "jakarta"
         )
     }
 
@@ -127,6 +130,10 @@ class MoonshipPreferences(private val context: Context) {
 
     suspend fun setSkippedUpdateVersion(version: String) {
         context.moonshipDataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = version.trim() }
+    }
+
+    suspend fun setAppFont(fontKey: String) {
+        context.moonshipDataStore.edit { it[Keys.APP_FONT] = fontKey.trim().lowercase().ifBlank { "jakarta" } }
     }
 
     suspend fun resetGlassSettings() {

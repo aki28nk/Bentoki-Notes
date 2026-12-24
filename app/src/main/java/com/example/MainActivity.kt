@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.view.Display
@@ -64,7 +65,6 @@ import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
 import com.example.ui.components.SantaChariotFlightOverlay
 import com.example.ui.components.SantaWishLetterDialog
-import com.example.ui.components.SettingsSheet
 import com.example.ui.components.SocialShareSheet
 import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
@@ -74,7 +74,10 @@ import com.example.ui.components.isChristmasSeason
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NoteEditorScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SocialScreen
+import com.example.ui.screens.TrashScreen
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.MoonshipTheme
 import com.example.ui.theme.WarmCream
@@ -82,6 +85,7 @@ import com.example.ui.theme.parseHexColor
 import com.example.util.HapticFeedbackManager
 import com.example.util.LocalHaptics
 import com.example.util.UiSoundPlayer
+import com.example.util.UpdateNotifier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -120,6 +124,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             MoonshipAppRoot()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 }
 
@@ -193,7 +202,7 @@ private fun MoonshipAppRoot() {
         LocalHaptics provides haptics,
         LocalGlassConfig provides glassConfig
     ) {
-        MoonshipTheme(darkTheme = prefs.darkTheme) {
+        MoonshipTheme(darkTheme = prefs.darkTheme, fontKey = prefs.appFont) {
             // First-time-only Matrix + Apple "hello" intro (never shown in menu, never repeated!)
             if (!prefs.introSeen) {
                 MatrixIntroScreen(
@@ -293,6 +302,7 @@ private fun AuthenticatedMoonshipApp(
     val isAiBusy by viewModel.isAiBusy.collectAsStateWithLifecycle()
     val aiSummaryResult by viewModel.aiSummaryResult.collectAsStateWithLifecycle()
     val aiVoiceAnalysis by viewModel.aiVoiceAnalysis.collectAsStateWithLifecycle()
+    val aiBuilderError by viewModel.aiBuilderError.collectAsStateWithLifecycle()
     val searchUserResult by viewModel.searchUserResult.collectAsStateWithLifecycle()
     val searchUserResults by viewModel.searchUserResults.collectAsStateWithLifecycle()
     val isSearchingUsers by viewModel.isSearchingUsers.collectAsStateWithLifecycle()
@@ -313,13 +323,16 @@ private fun AuthenticatedMoonshipApp(
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showSocialScreen by remember { mutableStateOf(false) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showProfileScreen by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
+    var showTrashScreen by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showAdminPanel by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var notifiedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var showAiNoteBuilder by remember { mutableStateOf(false) }
     var showChristmasSnow by remember { mutableStateOf(isChristmasSeason()) }
     var showChristmasGreeting by remember { mutableStateOf(isChristmasSeason()) }
@@ -351,8 +364,22 @@ private fun AuthenticatedMoonshipApp(
     val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
 
     LaunchedEffect(availableUpdate?.latestVersion) {
-        val ver = availableUpdate?.latestVersion
-        if (ver != null && ver != dismissedUpdateVersion) {
+        val info = availableUpdate
+        val ver = info?.latestVersion
+        if (info != null && ver != null) {
+            if (ver != notifiedUpdateVersion) {
+                notifiedUpdateVersion = ver
+                UpdateNotifier.notifyUpdateAvailable(context, info)
+            }
+            if (ver != dismissedUpdateVersion) {
+                showUpdateDialog = true
+            }
+        }
+        val hostIntent = (context as? ComponentActivity)?.intent
+        if (hostIntent?.getBooleanExtra(UpdateNotifier.EXTRA_OPEN_UPDATE_DIALOG, false) == true &&
+            updateInfo?.hasUpdate == true
+        ) {
+            hostIntent.removeExtra(UpdateNotifier.EXTRA_OPEN_UPDATE_DIALOG)
             showUpdateDialog = true
         }
     }
@@ -443,6 +470,79 @@ private fun AuthenticatedMoonshipApp(
                 },
                 onBack = { showSocialScreen = false }
             )
+        } else if (showProfileScreen) {
+            ProfileScreen(
+                profile = profile,
+                isGuest = isGuest,
+                isAdmin = isAdmin,
+                isPrimaryOwner = viewModel.isPrimaryOwner,
+                notesCount = allNotes.count { !it.isTrashed() },
+                sharedCount = allNotes.count { !it.isTrashed() && it.isSharedWithOthers() },
+                lastSyncedLabel = prefs.lastSyncedLabel,
+                onAuthSuccess = {
+                    showProfileScreen = false
+                    onAuthUpgraded()
+                },
+                onSaveProfile = viewModel::updateProfile,
+                onSignOut = {
+                    showProfileScreen = false
+                    if (isGuest) {
+                        onExitGuest()
+                    } else {
+                        val cm = try { CredentialManager.create(context) } catch (_: Exception) { null }
+                        signOutUser(
+                            credentialManager = cm,
+                            scope = scope
+                        )
+                    }
+                },
+                onBack = { showProfileScreen = false }
+            )
+        } else if (showSettingsScreen) {
+            SettingsScreen(
+                preferences = prefs,
+                isGuest = isGuest,
+                updateInfo = updateInfo,
+                isCheckingUpdate = isCheckingUpdate,
+                updateError = updateError,
+                whatsNew = whatsNew,
+                isAdmin = isAdmin,
+                isPrimaryOwner = viewModel.isPrimaryOwner,
+                onToggleDarkTheme = viewModel::setDarkTheme,
+                onToggleHaptics = viewModel::setHapticsEnabled,
+                onSelectAppFont = viewModel::setAppFont,
+                onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+                onCheckForUpdates = { viewModel.checkForUpdates(silent = false) },
+                onOpenUpdateDialog = {
+                    showSettingsScreen = false
+                    if (updateInfo?.hasUpdate == true) {
+                        showUpdateDialog = true
+                    }
+                },
+                onOpenAdminPanel = {
+                    showSettingsScreen = false
+                    showAdminPanel = true
+                },
+                onClaimAdminCode = viewModel::claimAdminWithCode,
+                onToggleGlassEnabled = viewModel::setGlassEnabled,
+                onGlassTransparencyChange = viewModel::setGlassTransparency,
+                onGlassBlurChange = viewModel::setGlassBlur,
+                onGlassBorderGlowChange = viewModel::setGlassBorderGlow,
+                onGlassColorModeChange = viewModel::setGlassColorMode,
+                onResetGlassSettings = viewModel::resetGlassSettings,
+                onBack = { showSettingsScreen = false }
+            )
+        } else if (showTrashScreen) {
+            TrashScreen(
+                trashedNotes = trashedNotes,
+                onRestoreNote = viewModel::restoreFromTrash,
+                onDeleteForever = viewModel::deleteForever,
+                onEmptyTrash = { ids ->
+                    val idSet = ids.toSet()
+                    viewModel.emptyTrash(trashedNotes.filter { it.id in idSet })
+                },
+                onBack = { showTrashScreen = false }
+            )
         } else {
             DashboardScreen(
                 notesState = notesState,
@@ -487,7 +587,47 @@ private fun AuthenticatedMoonshipApp(
                 onToggleGridView = { viewModel.setGridView(!prefs.gridView) },
                 onOpenCategories = { showCategorySheet = true },
                 onOpenSocialMenu = { showSocialScreen = true },
-                onOpenSettings = { showSettingsSheet = true },
+                onOpenSettings = { showSettingsScreen = true },
+                onOpenProfile = { showProfileScreen = true },
+                onOpenTrash = { showTrashScreen = true },
+                trashedCount = trashedNotes.size,
+                onMoveNotesToFolder = { ids, folderId ->
+                    viewModel.moveNotesToFolder(ids.toList(), folderId.ifBlank { null })
+                },
+                onCreateFolderWithNotes = { ids, folderName ->
+                    viewModel.createFolderWithNotes(folderName, ids.toList())
+                },
+                onDeleteMultipleNotes = { ids ->
+                    val targets = allNotes.filter { it.id in ids }
+                    if (targets.isNotEmpty()) {
+                        haptics.snapDelete()
+                        scope.launch { UiSoundPlayer.playTrashCrumple() }
+                        viewModel.softDeleteMultipleNotes(targets)
+                    }
+                },
+                onShareMultipleNotes = { selected ->
+                    if (selected.isNotEmpty()) {
+                        val combined = selected.joinToString("\n\n────────\n\n") { note ->
+                            buildString {
+                                append(note.title.ifBlank { "Untitled Note" })
+                                if (note.blocks.isNotEmpty()) {
+                                    append("\n")
+                                    append(note.blocks.joinToString("\n") { it.text.ifBlank { it.transcript } }.trim())
+                                }
+                                if (note.checklistItems.isNotEmpty()) {
+                                    append("\n")
+                                    append(note.checklistItems.joinToString("\n") { (if (it.done) "[x] " else "[ ] ") + it.text })
+                                }
+                            }
+                        }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Shared from Bentoki Notes (${selected.size})")
+                            putExtra(Intent.EXTRA_TEXT, combined)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share ${selected.size} notes"))
+                    }
+                },
                 onOpenChristmasTree = {
                     scope.launch { UiSoundPlayer.playClick() }
                     showSantaWishDialog = true
@@ -524,7 +664,8 @@ private fun AuthenticatedMoonshipApp(
 
         // Subtle "Update ready" pill on Dashboard if user tapped Later
         AnimatedVisibility(
-            visible = availableUpdate != null && bannerMessage == null && activeNote == null && !showSocialScreen && !showUpdateDialog,
+            visible = availableUpdate != null && bannerMessage == null && activeNote == null &&
+                !showSocialScreen && !showProfileScreen && !showSettingsScreen && !showTrashScreen && !showUpdateDialog,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -549,8 +690,8 @@ private fun AuthenticatedMoonshipApp(
             }
         }
 
-        // Festive Christmas snow overlay — HOME SCREEN ONLY (zero frame loop overhead in notes/social)
-        val onHomeScreen = activeNote == null && !showSocialScreen
+        // Festive Christmas snow overlay — HOME SCREEN ONLY (zero frame loop overhead in notes/social/menus)
+        val onHomeScreen = activeNote == null && !showSocialScreen && !showProfileScreen && !showSettingsScreen && !showTrashScreen
         ChristmasSnowOverlay(
             active = showChristmasSnow && onHomeScreen,
             showGreetingBanner = showChristmasGreeting && onHomeScreen,
@@ -674,61 +815,6 @@ private fun AuthenticatedMoonshipApp(
         )
     }
 
-    if (showSettingsSheet) {
-        SettingsSheet(
-            profile = profile,
-            preferences = prefs,
-            trashedNotes = trashedNotes,
-            isGuest = isGuest,
-            updateInfo = updateInfo,
-            isCheckingUpdate = isCheckingUpdate,
-            updateError = updateError,
-            whatsNew = whatsNew,
-            isAdmin = isAdmin,
-            isPrimaryOwner = viewModel.isPrimaryOwner,
-            onAuthSuccess = {
-                showSettingsSheet = false
-                onAuthUpgraded()
-            },
-            onSaveProfile = viewModel::updateProfile,
-            onToggleDarkTheme = viewModel::setDarkTheme,
-            onToggleHaptics = viewModel::setHapticsEnabled,
-            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
-            onCheckForUpdates = { viewModel.checkForUpdates(silent = false) },
-            onOpenUpdateDialog = {
-                showSettingsSheet = false
-                if (updateInfo?.hasUpdate == true) {
-                    showUpdateDialog = true
-                }
-            },
-            onOpenAdminPanel = {
-                showSettingsSheet = false
-                showAdminPanel = true
-            },
-            onClaimAdminCode = viewModel::claimAdminWithCode,
-            onToggleGlassEnabled = viewModel::setGlassEnabled,
-            onGlassTransparencyChange = viewModel::setGlassTransparency,
-            onGlassBlurChange = viewModel::setGlassBlur,
-            onGlassBorderGlowChange = viewModel::setGlassBorderGlow,
-            onGlassColorModeChange = viewModel::setGlassColorMode,
-            onResetGlassSettings = viewModel::resetGlassSettings,
-            onRestoreNote = viewModel::restoreFromTrash,
-            onDeleteForever = viewModel::deleteForever,
-            onSignOut = {
-                showSettingsSheet = false
-                if (isGuest) {
-                    onExitGuest()
-                } else {
-                    val cm = try { CredentialManager.create(context) } catch (_: Exception) { null }
-                    signOutUser(
-                        credentialManager = cm,
-                        scope = scope
-                    )
-                }
-            },
-            onDismiss = { showSettingsSheet = false }
-        )
-    }
 
     if (showTranslatorSheet) {
         TranslatorSheet(
@@ -825,13 +911,18 @@ private fun AuthenticatedMoonshipApp(
     if (showAiNoteBuilder) {
         AiNoteBuilderSheet(
             isBusy = isAiBusy,
+            errorMessage = aiBuilderError,
             onGenerateNote = { prompt ->
+                viewModel.clearAiBuilderError()
                 viewModel.buildNoteWithAi(prompt) { newId ->
                     showAiNoteBuilder = false
                     activeNoteId = newId
                 }
             },
-            onDismiss = { showAiNoteBuilder = false }
+            onDismiss = {
+                viewModel.clearAiBuilderError()
+                showAiNoteBuilder = false
+            }
         )
     }
 }
