@@ -84,7 +84,7 @@ fun TranslatorSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color(0xFF141418),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
             modifier = Modifier
@@ -287,7 +287,7 @@ fun LanguagePickerSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color(0xFF141418),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
             modifier = Modifier

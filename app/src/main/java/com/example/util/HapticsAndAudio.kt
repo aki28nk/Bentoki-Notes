@@ -114,3 +114,127 @@ object PageFlipSoundPlayer {
         }
     }
 }
+
+/**
+ * Lightweight synthesized UI micro-sound effects (no external audio assets required).
+ * Plays asynchronously on Dispatchers.IO and respects user preference toggle.
+ */
+object UiSoundPlayer {
+    @Volatile
+    var enabled: Boolean = true
+
+    suspend fun playClick() = playTone(freqStart = 760f, freqEnd = 420f, durationMs = 42, gain = 0.24f)
+
+    suspend fun playBrushSelect() = playTone(freqStart = 440f, freqEnd = 680f, durationMs = 58, gain = 0.22f)
+
+    suspend fun playStickyPop() = playTone(freqStart = 520f, freqEnd = 920f, durationMs = 82, gain = 0.28f)
+
+    suspend fun playAiChime() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        playNotes(
+            notes = listOf(
+                523.25f to 85,   // C5
+                659.25f to 85,   // E5
+                783.99f to 130   // G5
+            ),
+            gain = 0.20f
+        )
+    }
+
+    suspend fun playChristmasJingle() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        // Festive "Jingle Bells" opening motif (E5-E5-E5  E5-G5-C5-D5-E5)
+        playNotes(
+            notes = listOf(
+                659.25f to 110,
+                659.25f to 110,
+                659.25f to 180,
+                659.25f to 110,
+                783.99f to 110,
+                523.25f to 110,
+                587.33f to 110,
+                659.25f to 220
+            ),
+            gain = 0.18f
+        )
+    }
+
+    private suspend fun playTone(
+        freqStart: Float,
+        freqEnd: Float,
+        durationMs: Int,
+        gain: Float
+    ) = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        try {
+            val sampleRate = 22050
+            val numSamples = (sampleRate * durationMs) / 1000
+            val pcm = ShortArray(numSamples)
+            var phase = 0.0
+            for (i in 0 until numSamples) {
+                val t = i.toFloat() / numSamples
+                val freq = freqStart + (freqEnd - freqStart) * t
+                val env = (1f - t) * exp(-t * 3.8f)
+                phase += (2.0 * Math.PI * freq) / sampleRate
+                val sample = sin(phase).toFloat() * env * gain
+                pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+            writeAndPlay(pcm, sampleRate, durationMs)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun playNotes(notes: List<Pair<Float, Int>>, gapMs: Int = 22, gain: Float) {
+        try {
+            val sampleRate = 22050
+            val totalMs = notes.sumOf { it.second + gapMs }
+            val totalSamples = (sampleRate * totalMs) / 1000
+            val pcm = ShortArray(totalSamples)
+            var cursor = 0
+            for ((freq, durMs) in notes) {
+                val count = (sampleRate * durMs) / 1000
+                var phase = 0.0
+                for (i in 0 until count) {
+                    if (cursor >= pcm.size) break
+                    val t = i.toFloat() / count.coerceAtLeast(1)
+                    val env = sin(Math.PI * t.coerceAtMost(0.15f) / 0.15f).toFloat().coerceAtMost(1f) *
+                        exp(-t * 3.2f)
+                    phase += (2.0 * Math.PI * freq) / sampleRate
+                    val bell = (sin(phase) * 0.72 + sin(phase * 2.0) * 0.28).toFloat()
+                    val sample = bell * env * gain
+                    pcm[cursor++] = (sample * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                cursor += (sampleRate * gapMs) / 1000
+            }
+            writeAndPlay(pcm, sampleRate, totalMs)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun writeAndPlay(pcm: ShortArray, sampleRate: Int, durationMs: Int) {
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(pcm.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        track.write(pcm, 0, pcm.size)
+        track.play()
+        Thread.sleep(durationMs.toLong() + 30L)
+        track.release()
+    }
+}
+

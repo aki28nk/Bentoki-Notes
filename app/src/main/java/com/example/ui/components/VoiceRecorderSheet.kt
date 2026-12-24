@@ -103,6 +103,7 @@ fun VoiceRecorderSheet(
     aiAnalysis: VoiceAiAnalysis?,
     isAiBusy: Boolean,
     onAnalyzeWithAi: (String) -> Unit,
+    onBuildNoteWithAi: (String) -> Unit = {},
     onSaveVoiceNote: (
         transcript: String,
         durationSec: Long,
@@ -315,7 +316,7 @@ fun VoiceRecorderSheet(
         onDismissRequest = closeSafely,
         sheetState = sheetState,
         containerColor = Color(0xFF141418),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
             modifier = Modifier
@@ -610,6 +611,30 @@ fun VoiceRecorderSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // Dedicated AI "Build Full Note" button turning spoken info into a structured note
+            Surface(
+                onClick = {
+                    if (transcript.isNotBlank() && !isAiBusy) {
+                        stopAllRecording()
+                        previewPlayer.stop()
+                        haptics.success()
+                        onBuildNoteWithAi(transcript)
+                    }
+                },
+                enabled = transcript.isNotBlank() && !isAiBusy,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("voice_ai_build_note_button"),
+                shape = CircleShape,
+                color = SolarYellow.copy(alpha = if (transcript.isNotBlank()) 0.20f else 0.08f),
+                border = BorderStroke(1.dp, SolarYellow.copy(alpha = if (transcript.isNotBlank()) 0.55f else 0.18f)),
+                contentColor = SolarYellow
+            ) {
+                Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("AI Build Full Note from Voice Info", fontWeight = FontWeight.SemiBold)
                 }
             }
 

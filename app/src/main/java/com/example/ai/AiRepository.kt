@@ -47,6 +47,16 @@ data class VoiceAiAnalysis(
     val emoji: String
 )
 
+data class BuiltNoteDraft(
+    val title: String,
+    val emoji: String,
+    val colorTheme: String,
+    val summary: String,
+    val paragraphs: List<String>,
+    val checklistItems: List<String>,
+    val stickyNote: String
+)
+
 class AiRepository {
 
     private fun createTextModel(modelName: String, level: ThinkingLevel): GenerativeModel =
@@ -123,6 +133,39 @@ class AiRepository {
 
     private val fallbackVoiceModel by lazy {
         Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = voiceConfig(ThinkingLevel.MINIMAL))
+    }
+
+    private val buildNoteSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string(description = "Clear catchy note title, max 6 words"),
+            "emoji" to Schema.string(description = "Single matching emoji"),
+            "colorTheme" to Schema.string(description = "One of #F5EED8, #E67550, #F8D856, #B8E068, #9EC5E5"),
+            "summary" to Schema.string(description = "Brief 1-2 sentence overview"),
+            "paragraphs" to Schema.array(
+                items = Schema.string(),
+                description = "2 to 4 well-written body paragraphs"
+            ),
+            "checklistItems" to Schema.array(
+                items = Schema.string(),
+                description = "Actionable checklist steps if helpful (0 to 8 items)"
+            ),
+            "stickyNote" to Schema.string(description = "Short memorable tip or key takeaway for a sticky note")
+        )
+    )
+
+    private fun buildNoteConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = buildNoteSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
+    }
+
+    private val primaryBuildNoteModel by lazy {
+        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = buildNoteConfig(ThinkingLevel.LOW))
+    }
+
+    private val fallbackBuildNoteModel by lazy {
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = buildNoteConfig(ThinkingLevel.MINIMAL))
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
@@ -305,6 +348,68 @@ class AiRepository {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "Translation failed", e)
+        Result.failure(e)
+    }
+
+    suspend fun buildNoteFromPrompt(instruction: String): Result<BuiltNoteDraft> = try {
+        val clean = instruction.trim()
+        require(clean.isNotEmpty()) { "Please describe what note to build." }
+        val prompt = """
+            You are Bentoki Notes' creative note designer. Build a well-organized, genuinely useful note
+            from this user request or voice transcript. Include clear paragraphs, actionable checklist items
+            when relevant, a short sticky note takeaway, and pick a fitting color from:
+            #F5EED8 (cream), #E67550 (terracotta), #F8D856 (yellow), #B8E068 (green), #9EC5E5 (blue).
+
+            User input:
+            ${clean.take(6000)}
+        """.trimIndent()
+
+        val rawJson = runWithFallback(primaryBuildNoteModel, fallbackBuildNoteModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+
+        val obj = JSONObject(rawJson)
+        val paras = mutableListOf<String>()
+        obj.optJSONArray("paragraphs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optString(i).trim()
+                if (p.isNotEmpty()) paras.add(p)
+            }
+        }
+        val items = mutableListOf<String>()
+        obj.optJSONArray("checklistItems")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val it = arr.optString(i).trim()
+                if (it.isNotEmpty()) items.add(it)
+            }
+        }
+        val allowedColors = setOf("#F5EED8", "#E67550", "#F8D856", "#B8E068", "#9EC5E5")
+        val theme = obj.optString("colorTheme", "#F5EED8").trim().uppercase().let {
+            if (it in allowedColors) it else "#F5EED8"
+        }
+
+        Result.success(
+            BuiltNoteDraft(
+                title = obj.optString("title", "AI Note").take(80),
+                emoji = obj.optString("emoji", "✨").take(8),
+                colorTheme = theme,
+                summary = obj.optString("summary", "").take(400),
+                paragraphs = if (paras.isEmpty()) listOf(clean.take(400)) else paras,
+                checklistItems = items.take(10),
+                stickyNote = obj.optString("stickyNote", "").take(220)
+            )
+        )
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "AI note build timed out", e)
+        Result.failure(Exception("AI note builder timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "AI note build failed", e)
         Result.failure(e)
     }
 }

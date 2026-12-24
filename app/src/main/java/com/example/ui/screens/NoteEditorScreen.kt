@@ -75,6 +75,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Title
@@ -166,7 +167,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.UUID
+import com.example.ui.components.BrushControlPanel
+import com.example.ui.components.SketchToolPickerStrip
+import com.example.ui.components.isChristmasKeyword
+import com.example.util.UiSoundPlayer
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 private enum class EditorBottomMode { TOOLS, DRAW, FORMAT, INSERT }
 
@@ -185,6 +193,8 @@ fun NoteEditorScreen(
     onOpenVoiceSheet: () -> Unit,
     onSummarizeWithAi: (NoteDocument) -> Unit,
     onOpenTranslator: (initialText: String, onReplace: ((String) -> Unit)?) -> Unit = { _, _ -> },
+    onOpenAiBuilder: () -> Unit = {},
+    onChristmasTrigger: () -> Unit = {},
     onDeleteWithSnap: (NoteDocument) -> Unit
 ) {
     val context = LocalContext.current
@@ -211,7 +221,9 @@ fun NoteEditorScreen(
     // Brush settings
     var brushTip by remember { mutableStateOf("pen") }
     var brushSizePx by remember { mutableFloatStateOf(4.5f) }
+    var brushOpacity by remember { mutableFloatStateOf(0.96f) }
     var eraserIntensity by remember { mutableFloatStateOf(0.85f) }
+    var extraScrollSpaceDp by remember(note.id) { mutableFloatStateOf(420f) }
     var brushColor by remember(draft.colorTheme) {
         mutableStateOf(parseHexColor(draft.colorTheme).contrastingInk())
     }
@@ -592,12 +604,23 @@ fun NoteEditorScreen(
                 }
             }
 
-            // --- Main Editable Canvas (supports Slide Pages!) ---
+            // --- Main Editable Canvas with 3D Book-Flip Transition for Slide Pages ---
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = draft.slidePagesEnabled && !isDrawMode && !showRuler,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) { pageIdx ->
+                val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
+                val flipModifier = if (draft.slidePagesEnabled) {
+                    Modifier.graphicsLayer {
+                        cameraDistance = 16f * density
+                        rotationY = (pageOffset * -28f).coerceIn(-36f, 36f)
+                        val scale = (1f - abs(pageOffset) * 0.08f).coerceIn(0.88f, 1f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (1f - abs(pageOffset) * 0.25f).coerceIn(0.65f, 1f)
+                    }
+                } else Modifier
                 val pageBlocks = if (draft.slidePagesEnabled) draft.blocks.filter { it.pageIndex == pageIdx } else draft.blocks
                 val pageStrokes = draft.strokes.filter { !draft.slidePagesEnabled || it.pageIndex == pageIdx }
                 val pageShapes = draft.shapes.filter { !draft.slidePagesEnabled || it.pageIndex == pageIdx }
@@ -647,7 +670,7 @@ fun NoteEditorScreen(
                     Modifier.fillMaxSize()
                 }
 
-                Box(modifier = sheetModifier) {
+                Box(modifier = sheetModifier.then(flipModifier)) {
                     // Rich blur + soft scrim applied when user activates Selection/Highlight Focus Mode
                     val bgBlurModifier = if (focusedHighlightBlockId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Modifier.blur(10.dp)
@@ -673,7 +696,10 @@ fun NoteEditorScreen(
                         if (pageIdx == 0) {
                             BasicTextField(
                                 value = draft.title,
-                                onValueChange = { t -> mutate { it.copy(title = t) } },
+                                onValueChange = { t ->
+                                    if (isChristmasKeyword(t)) onChristmasTrigger()
+                                    mutate { it.copy(title = t) }
+                                },
                                 textStyle = MaterialTheme.typography.displayMedium.copy(
                                     color = ink,
                                     fontFamily = editorFontFamily(activeFontStyle)
@@ -776,6 +802,33 @@ fun NoteEditorScreen(
                                         block = block,
                                         ink = ink,
                                         onCropRequest = { ref -> cropTargetRef = ref },
+                                        onEffectChange = { eff ->
+                                            mutate { n ->
+                                                n.copy(blocks = n.blocks.map {
+                                                    if (it.id == block.id) it.copy(imageEffect = eff) else it
+                                                })
+                                            }
+                                        },
+                                        onDelete = { mutate { n -> n.copy(blocks = n.blocks.filterNot { it.id == block.id }) } }
+                                    )
+                                }
+                                "sticky" -> Box(modifier = blockBlur) {
+                                    StickyNoteWidgetBlock(
+                                        block = block,
+                                        onTextChange = { updated ->
+                                            mutate { n ->
+                                                n.copy(blocks = n.blocks.map {
+                                                    if (it.id == block.id) it.copy(text = updated) else it
+                                                })
+                                            }
+                                        },
+                                        onColorChange = { hex ->
+                                            mutate { n ->
+                                                n.copy(blocks = n.blocks.map {
+                                                    if (it.id == block.id) it.copy(stickyColorHex = hex) else it
+                                                })
+                                            }
+                                        },
                                         onDelete = { mutate { n -> n.copy(blocks = n.blocks.filterNot { it.id == block.id }) } }
                                     )
                                 }
@@ -1000,8 +1053,33 @@ fun NoteEditorScreen(
                             )
                         }
 
-                        // Generous free space below content so sketches & doodles sit comfortably on page
-                        Spacer(modifier = Modifier.height(220.dp))
+                        // Infinity-scrollable free space below content with one-tap canvas expansion
+                        Spacer(modifier = Modifier.height(extraScrollSpaceDp.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ink.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, ink.copy(alpha = 0.16f)),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        haptics.tick()
+                                        scope.launch { UiSoundPlayer.playClick() }
+                                        extraScrollSpaceDp += 600f
+                                    }
+                                    .testTag("editor_extend_infinity_page")
+                            ) {
+                                Text(
+                                    text = "∞  Extend Page Space",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = muted,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
                     }
 
                     // --- Direct On-Page Geometric Shapes Layer ---
@@ -1013,7 +1091,7 @@ fun NoteEditorScreen(
                             .fillMaxSize()
                             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                             .then(
-                                if (isDrawMode) Modifier.pointerInput(brushTip, brushSizePx, eraserIntensity, brushColor, pageIdx) {
+                                if (isDrawMode) Modifier.pointerInput(brushTip, brushSizePx, brushOpacity, eraserIntensity, brushColor, pageIdx) {
                                     detectDragGestures(
                                         onDragStart = { start ->
                                             liveStrokePoints.clear()
@@ -1039,12 +1117,7 @@ fun NoteEditorScreen(
                                                     colorHex = if (brushTip == "eraser") "#000000" else brushColor.toHexString(),
                                                     widthPx = brushSizePx.toDouble(),
                                                     tip = brushTip,
-                                                    opacity = when (brushTip) {
-                                                        "eraser" -> eraserIntensity.toDouble().coerceIn(0.1, 1.0)
-                                                        "highlighter" -> 0.36
-                                                        "pencil" -> 0.72
-                                                        else -> 0.96
-                                                    },
+                                                    opacity = (if (brushTip == "eraser") eraserIntensity else brushOpacity).toDouble().coerceIn(0.1, 1.0),
                                                     pageIndex = pageIdx,
                                                     points = liveStrokePoints.toList()
                                                 )
@@ -1063,12 +1136,7 @@ fun NoteEditorScreen(
                                     colorHex = if (brushTip == "eraser") "#000000" else brushColor.toHexString(),
                                     widthPx = brushSizePx.toDouble(),
                                     tip = brushTip,
-                                    opacity = when (brushTip) {
-                                        "eraser" -> eraserIntensity.toDouble().coerceIn(0.1, 1.0)
-                                        "highlighter" -> 0.36
-                                        "pencil" -> 0.72
-                                        else -> 0.96
-                                    },
+                                    opacity = (if (brushTip == "eraser") eraserIntensity else brushOpacity).toDouble().coerceIn(0.1, 1.0),
                                     pageIndex = pageIdx,
                                     points = liveStrokePoints.toList()
                                 )
@@ -1085,45 +1153,135 @@ fun NoteEditorScreen(
                             val baseW = stroke.widthPx.toFloat().coerceAtLeast(1.5f)
                             val tipMult = when (stroke.tip) {
                                 "marker" -> 1.8f
+                                "calligraphy" -> 2.1f
                                 "highlighter" -> 3.0f
                                 "eraser" -> 3.4f
                                 else -> 1.0f
                             }
-                            if (stroke.tip == "fountain" || stroke.tip == "pen") {
-                                for (i in 1 until stroke.points.size) {
-                                    val p0 = stroke.points[i - 1]
-                                    val p1 = stroke.points[i]
-                                    val pressureW = baseW * tipMult * ((p0.p + p1.p) * 0.5).toFloat().coerceIn(0.4f, 1.35f)
-                                    drawLine(
-                                        color = col,
-                                        start = Offset((p0.x * size.width).toFloat(), (p0.y * size.height).toFloat()),
-                                        end = Offset((p1.x * size.width).toFloat(), (p1.y * size.height).toFloat()),
-                                        strokeWidth = pressureW,
-                                        cap = StrokeCap.Round,
-                                        blendMode = blend
-                                    )
+
+                            when {
+                                stroke.tip == "spray" -> {
+                                    // Soft scattered airbrush mist along stroke
+                                    stroke.points.forEachIndexed { idx, pt ->
+                                        val cx = (pt.x * size.width).toFloat()
+                                        val cy = (pt.y * size.height).toFloat()
+                                        val spread = baseW * 2.4f
+                                        for (s in 0 until 6) {
+                                            val seed = (idx * 31 + s * 17)
+                                            val ang = (seed % 360) * Math.PI / 180.0
+                                            val rad = ((seed % 11) / 10f) * spread
+                                            drawCircle(
+                                                color = col.copy(alpha = (alpha * 0.48f).coerceIn(0.05f, 0.9f)),
+                                                radius = (baseW * 0.22f).coerceIn(1.2f, 4.5f),
+                                                center = Offset(cx + (cos(ang) * rad).toFloat(), cy + (sin(ang) * rad).toFloat())
+                                            )
+                                        }
+                                    }
                                 }
-                            } else {
-                                val path = Path()
-                                stroke.points.forEachIndexed { idx, pt ->
-                                    val x = (pt.x * size.width).toFloat()
-                                    val y = (pt.y * size.height).toFloat()
-                                    if (idx == 0) path.moveTo(x, y) else {
-                                        val prev = stroke.points[idx - 1]
-                                        path.quadraticTo(
-                                            (prev.x * size.width).toFloat(),
-                                            (prev.y * size.height).toFloat(),
-                                            (x + (prev.x * size.width).toFloat()) / 2f,
-                                            (y + (prev.y * size.height).toFloat()) / 2f
+                                stroke.tip.startsWith("stamp_") -> {
+                                    // Premade custom stamp brushes (stars, hearts, leaves, confetti dots, snowflakes!)
+                                    var lastDrawnX = -999f
+                                    var lastDrawnY = -999f
+                                    val stampSize = (baseW * 2.6f).coerceIn(12f, 46f)
+                                    val minGap = stampSize * 1.15f
+                                    val confettiPalette = listOf(
+                                        Color(0xFFF87171), Color(0xFFFACC15), Color(0xFF60A5FA),
+                                        Color(0xFF34D399), Color(0xFFA78BFA)
+                                    )
+                                    stroke.points.forEachIndexed { idx, pt ->
+                                        val x = (pt.x * size.width).toFloat()
+                                        val y = (pt.y * size.height).toFloat()
+                                        if (hypot(x - lastDrawnX, y - lastDrawnY) >= minGap) {
+                                            lastDrawnX = x
+                                            lastDrawnY = y
+                                            val r = stampSize * 0.5f
+                                            when (stroke.tip) {
+                                                "stamp_stars" -> {
+                                                    val star = Path()
+                                                    for (i in 0 until 10) {
+                                                        val ang = Math.toRadians((i * 36 - 90).toDouble())
+                                                        val rr = if (i % 2 == 0) r else r * 0.44f
+                                                        val px = x + (cos(ang) * rr).toFloat()
+                                                        val py = y + (sin(ang) * rr).toFloat()
+                                                        if (i == 0) star.moveTo(px, py) else star.lineTo(px, py)
+                                                    }
+                                                    star.close()
+                                                    drawPath(star, color = col)
+                                                }
+                                                "stamp_hearts" -> {
+                                                    val heart = Path().apply {
+                                                        moveTo(x, y + r * 0.78f)
+                                                        cubicTo(x - r * 1.05f, y + r * 0.12f, x - r * 0.9f, y - r * 0.85f, x, y - r * 0.25f)
+                                                        cubicTo(x + r * 0.9f, y - r * 0.85f, x + r * 1.05f, y + r * 0.12f, x, y + r * 0.78f)
+                                                    }
+                                                    drawPath(heart, color = col)
+                                                }
+                                                "stamp_leaves" -> {
+                                                    val leaf = Path().apply {
+                                                        moveTo(x - r * 0.75f, y + r * 0.75f)
+                                                        quadraticTo(x - r * 0.65f, y - r * 0.7f, x + r * 0.8f, y - r * 0.75f)
+                                                        quadraticTo(x + r * 0.7f, y + r * 0.7f, x - r * 0.75f, y + r * 0.75f)
+                                                    }
+                                                    drawPath(leaf, color = col)
+                                                }
+                                                "stamp_snow" -> {
+                                                    for (arm in 0 until 3) {
+                                                        val ang = Math.toRadians((arm * 60 + idx * 12).toDouble())
+                                                        val dx = (cos(ang) * r).toFloat()
+                                                        val dy = (sin(ang) * r).toFloat()
+                                                        drawLine(col, Offset(x - dx, y - dy), Offset(x + dx, y + dy), strokeWidth = 2.4f, cap = StrokeCap.Round)
+                                                    }
+                                                    drawCircle(Color.White.copy(alpha = alpha), r * 0.22f, Offset(x, y))
+                                                }
+                                                else -> { // stamp_dots confetti
+                                                    val c = confettiPalette[idx % confettiPalette.size].copy(alpha = alpha)
+                                                    drawCircle(color = c, radius = r * 0.72f, center = Offset(x, y))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                stroke.tip == "fountain" || stroke.tip == "pen" -> {
+                                    for (i in 1 until stroke.points.size) {
+                                        val p0 = stroke.points[i - 1]
+                                        val p1 = stroke.points[i]
+                                        val pressureW = baseW * tipMult * ((p0.p + p1.p) * 0.5).toFloat().coerceIn(0.4f, 1.35f)
+                                        drawLine(
+                                            color = col,
+                                            start = Offset((p0.x * size.width).toFloat(), (p0.y * size.height).toFloat()),
+                                            end = Offset((p1.x * size.width).toFloat(), (p1.y * size.height).toFloat()),
+                                            strokeWidth = pressureW,
+                                            cap = StrokeCap.Round,
+                                            blendMode = blend
                                         )
                                     }
                                 }
-                                drawPath(
-                                    path = path,
-                                    color = col,
-                                    style = Stroke(width = baseW * tipMult, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                    blendMode = blend
-                                )
+                                else -> {
+                                    val path = Path()
+                                    stroke.points.forEachIndexed { idx, pt ->
+                                        val x = (pt.x * size.width).toFloat()
+                                        val y = (pt.y * size.height).toFloat()
+                                        if (idx == 0) path.moveTo(x, y) else {
+                                            val prev = stroke.points[idx - 1]
+                                            path.quadraticTo(
+                                                (prev.x * size.width).toFloat(),
+                                                (prev.y * size.height).toFloat(),
+                                                (x + (prev.x * size.width).toFloat()) / 2f,
+                                                (y + (prev.y * size.height).toFloat()) / 2f
+                                            )
+                                        }
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = col,
+                                        style = Stroke(
+                                            width = baseW * tipMult,
+                                            cap = if (stroke.tip == "calligraphy") StrokeCap.Square else StrokeCap.Round,
+                                            join = StrokeJoin.Round
+                                        ),
+                                        blendMode = blend
+                                    )
+                                }
                             }
                         }
                     }
@@ -1140,56 +1298,17 @@ fun NoteEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AnimatedVisibility(visible = isDrawMode && brushTip == "eraser") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFF1D1D24),
-                        border = BorderStroke(1.dp, Color(0x28FFFFFF)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .testTag("editor_eraser_intensity_popup")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Eraser Intensity",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color(0xFFB5B5C0)
-                                )
-                                Text(
-                                    text = "${(eraserIntensity * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = SolarYellow
-                                )
-                            }
-                            Slider(
-                                value = eraserIntensity,
-                                onValueChange = { eraserIntensity = it },
-                                valueRange = 0.1f..1.0f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = CoralTerracotta,
-                                    inactiveTrackColor = Color(0xFF3A3A44)
-                                ),
-                                modifier = Modifier.fillMaxWidth().testTag("editor_eraser_intensity_slider")
-                            )
-                        }
-                    }
-                }
-                AnimatedVisibility(visible = isDrawMode && showSizeSlider) {
-                    BrushSizeSlider3D(
-                        sizePx = brushSizePx,
+                AnimatedVisibility(visible = isDrawMode && (showSizeSlider || brushTip == "eraser")) {
+                    BrushControlPanel(
+                        brushTip = brushTip,
+                        brushSizePx = brushSizePx,
+                        brushOpacity = if (brushTip == "eraser") eraserIntensity else brushOpacity,
+                        brushColor = brushColor,
                         pageColor = pageColor,
-                        accentColor = brushColor,
-                        onSizeChange = { brushSizePx = it }
+                        onSizeChange = { brushSizePx = it },
+                        onOpacityChange = { v ->
+                            if (brushTip == "eraser") eraserIntensity = v else brushOpacity = v
+                        }
                     )
                 }
                 AnimatedVisibility(visible = isDrawMode && showShapePicker) {
@@ -1289,7 +1408,7 @@ fun NoteEditorScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding(),
                     color = KeyboardBarSurface,
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                     tonalElevation = 2.dp
                 ) {
                     when (bottomMode) {
@@ -1416,25 +1535,26 @@ fun NoteEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    listOf("pen", "fountain", "marker", "pencil", "highlighter", "eraser").forEach { tip ->
-                                        val selected = brushTip == tip
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (selected) Color.White else Color(0xFF26262C))
-                                                .clickable {
-                                                    haptics.tick()
-                                                    brushTip = tip
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                tip.replaceFirstChar { it.uppercase() },
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                                color = if (selected) Color(0xFF141416) else Color.White
-                                            )
+                                    SketchToolPickerStrip(
+                                        selectedTip = brushTip,
+                                        brushColor = brushColor,
+                                        onSelectTip = { tip ->
+                                            haptics.tick()
+                                            scope.launch { UiSoundPlayer.playBrushSelect() }
+                                            brushTip = tip
+                                            brushOpacity = when (tip) {
+                                                "highlighter" -> 0.36f
+                                                "pencil" -> 0.72f
+                                                "spray" -> 0.65f
+                                                "stamp_snow" -> 0.90f
+                                                else -> 0.96f
+                                            }
+                                            if (tip == "stamp_snow") {
+                                                brushColor = Color(0xFF7DD3FC)
+                                                onChristmasTrigger()
+                                            }
                                         }
-                                    }
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
@@ -1552,6 +1672,21 @@ fun NoteEditorScreen(
                                         Triple("Timer", Icons.Rounded.Timer) {
                                             mutate { it.copy(blocks = it.blocks + NoteBlock(type = "timer", timerDurationSec = 300L, pageIndex = pagerState.currentPage)) }
                                         },
+                                        Triple("Sticky", Icons.Rounded.StickyNote2) {
+                                            scope.launch { UiSoundPlayer.playStickyPop() }
+                                            mutate {
+                                                it.copy(
+                                                    blocks = it.blocks + NoteBlock(
+                                                        type = "sticky",
+                                                        text = "",
+                                                        stickyColorHex = "#FFF3A1",
+                                                        stickyRotation = if (it.blocks.size % 2 == 0) -1.5 else 1.5,
+                                                        pageIndex = pagerState.currentPage
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        Triple("AI Build", Icons.Rounded.AutoAwesome) { onOpenAiBuilder() },
                                         Triple("AI Summary", Icons.Rounded.AutoAwesome) { onSummarizeWithAi(draft) },
                                         Triple("Translate", Icons.Rounded.Translate) {
                                             val combined = buildString {

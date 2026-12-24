@@ -777,6 +777,47 @@ class MoonshipViewModel(
         _translationResult.value = null
     }
 
+    fun buildNoteWithAi(promptText: String, onCreated: (String) -> Unit) {
+        if (_isAiBusy.value || promptText.isBlank()) return
+        viewModelScope.launch {
+            _isAiBusy.value = true
+            aiRepository.buildNoteFromPrompt(promptText)
+                .onSuccess { built ->
+                    val builtBlocks = mutableListOf<NoteBlock>()
+                    built.paragraphs.forEach { para ->
+                        builtBlocks.add(NoteBlock(type = "paragraph", text = para))
+                    }
+                    if (built.stickyNote.isNotBlank()) {
+                        builtBlocks.add(
+                            NoteBlock(
+                                type = "sticky",
+                                text = built.stickyNote,
+                                stickyColorHex = "#FFF3A1",
+                                stickyRotation = -1.5
+                            )
+                        )
+                    }
+                    val builtChecklist = built.checklistItems.map { ChecklistItem(text = it, done = false) }
+                    com.example.util.UiSoundPlayer.playAiChime()
+                    createNoteAndOpen(
+                        title = built.title,
+                        noteType = if (builtChecklist.isNotEmpty() && built.paragraphs.isEmpty()) "checklist" else "text",
+                        colorTheme = built.colorTheme,
+                        emojiBadge = built.emoji,
+                        blocks = builtBlocks,
+                        checklistItems = builtChecklist,
+                        aiSummary = built.summary.ifBlank { null },
+                        onCreated = onCreated
+                    )
+                    _bannerMessage.value = "AI built \"${built.title}\""
+                }
+                .onFailure { err ->
+                    _bannerMessage.value = "AI note builder failed: ${err.localizedMessage}"
+                }
+            _isAiBusy.value = false
+        }
+    }
+
     // --- Admin Actions ---
 
     fun refreshAdminPanel() = viewModelScope.launch {

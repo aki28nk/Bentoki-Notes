@@ -85,7 +85,7 @@ fun InAppUpdateDialog(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color(0xFF141418),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
             modifier = Modifier

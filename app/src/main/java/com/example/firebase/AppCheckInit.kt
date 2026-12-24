@@ -15,10 +15,23 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
-fun configureAppCheck(context: Context, intent: Intent?) {
-    try {
+fun isFirebaseInitialized(context: Context): Boolean {
+    return try {
+        FirebaseApp.getApps(context).isNotEmpty()
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to inspect FirebaseApp instances", e)
+        false
+    }
+}
+
+fun configureAppCheck(context: Context, intent: Intent?): Boolean {
+    return try {
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            val app = FirebaseApp.initializeApp(context)
+            if (app == null) {
+                Log.w(TAG, "FirebaseApp could not be initialized (google-services.json missing or unconfigured). Falling back to local mode.")
+                return false
+            }
         }
 
         if (BuildConfig.DEBUG) {
@@ -62,7 +75,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
             }
         }
+        true
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+        isFirebaseInitialized(context)
     }
 }
+

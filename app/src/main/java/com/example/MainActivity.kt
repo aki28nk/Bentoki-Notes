@@ -48,9 +48,12 @@ import com.example.data.MoonshipRepository
 import com.example.data.NoteBlock
 import com.example.data.UiState
 import com.example.firebase.configureAppCheck
+import com.example.firebase.isFirebaseInitialized
 import com.example.ui.MoonshipViewModel
 import com.example.ui.components.AdminPanelSheet
+import com.example.ui.components.AiNoteBuilderSheet
 import com.example.ui.components.CategoryManagerSheet
+import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.components.LiquidGlassConfig
@@ -60,6 +63,8 @@ import com.example.ui.components.SettingsSheet
 import com.example.ui.components.SocialShareSheet
 import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
+import com.example.ui.components.isChristmasKeyword
+import com.example.ui.components.isChristmasSeason
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NoteEditorScreen
@@ -70,6 +75,7 @@ import com.example.ui.theme.WarmCream
 import com.example.ui.theme.parseHexColor
 import com.example.util.HapticFeedbackManager
 import com.example.util.LocalHaptics
+import com.example.util.UiSoundPlayer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -102,23 +108,40 @@ private fun MoonshipAppRoot() {
     )
     val haptics = remember(context) { HapticFeedbackManager(context.applicationContext, prefs.hapticsEnabled) }
     haptics.enabled = prefs.hapticsEnabled
+    UiSoundPlayer.enabled = prefs.hapticsEnabled
 
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+
+    var currentUser by remember(firebaseReady) {
+        mutableStateOf<FirebaseUser?>(
+            if (firebaseReady) {
+                try { Firebase.auth.currentUser } catch (_: Exception) { null }
+            } else null
+        )
+    }
     var checkedAutoSignIn by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose {}
+        } else {
+            val auth = try { Firebase.auth } catch (_: Exception) { null }
+            val listener = FirebaseAuth.AuthStateListener { a -> currentUser = a.currentUser }
+            auth?.addAuthStateListener(listener)
+            onDispose { auth?.removeAuthStateListener(listener) }
+        }
     }
 
-    LaunchedEffect(Unit) {
-        if (!checkedAutoSignIn && currentUser == null) {
+    LaunchedEffect(firebaseReady) {
+        if (firebaseReady && !checkedAutoSignIn && currentUser == null) {
             checkedAutoSignIn = true
+            val cm = try { CredentialManager.create(context) } catch (_: Exception) { null }
             attemptAutoSignIn(
                 context = context,
-                credentialManager = CredentialManager.create(context),
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                credentialManager = cm,
+                onAuthSuccess = {
+                    currentUser = try { Firebase.auth.currentUser } catch (_: Exception) { null }
+                },
                 onUnauthenticated = {},
                 scope = scope
             )
@@ -151,32 +174,35 @@ private fun MoonshipAppRoot() {
                 MatrixIntroScreen(
                     onFinished = {
                         scope.launch {
-                            preferences.setGuestMode(false)
+                            preferences.setGuestMode(!firebaseReady)
                             preferences.setIntroSeen(true)
                         }
                     }
                 )
-            } else if (currentUser == null && !prefs.guestMode) {
+            } else if (firebaseReady && currentUser == null && !prefs.guestMode) {
                 AuthScreen(
                     onAuthSuccess = {
                         scope.launch { preferences.setGuestMode(false) }
-                        currentUser = Firebase.auth.currentUser
+                        currentUser = try { Firebase.auth.currentUser } catch (_: Exception) { null }
                     },
                     onContinueAsGuest = {
                         scope.launch { preferences.setGuestMode(true) }
                     }
                 )
             } else {
-                val isGuest = currentUser == null
+                val isGuest = !firebaseReady || currentUser == null
                 val uid = currentUser?.uid ?: GuestWorkspaceSeed.GUEST_USER_ID
                 key(uid) {
                     AuthenticatedMoonshipApp(
                         currentUserId = uid,
                         isGuest = isGuest,
+                        firebaseReady = firebaseReady,
                         preferences = preferences,
                         onAuthUpgraded = {
                             scope.launch { preferences.setGuestMode(false) }
-                            currentUser = Firebase.auth.currentUser
+                            currentUser = if (firebaseReady) {
+                                try { Firebase.auth.currentUser } catch (_: Exception) { null }
+                            } else null
                         },
                         onExitGuest = {
                             scope.launch { preferences.setGuestMode(false) }
@@ -192,6 +218,7 @@ private fun MoonshipAppRoot() {
 private fun AuthenticatedMoonshipApp(
     currentUserId: String,
     isGuest: Boolean,
+    firebaseReady: Boolean,
     preferences: MoonshipPreferences,
     onAuthUpgraded: () -> Unit,
     onExitGuest: () -> Unit
@@ -205,16 +232,25 @@ private fun AuthenticatedMoonshipApp(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val repo = if (isGuest) null else {
-                    val dbId = app.getString(R.string.firestore_database_id)
-                    MoonshipRepository(FirebaseFirestore.getInstance(dbId))
+                val repo = if (isGuest || !firebaseReady) null else {
+                    try {
+                        val dbResId = app.resources.getIdentifier("firestore_database_id", "string", app.packageName)
+                        if (dbResId != 0) {
+                            val dbId = app.getString(dbResId)
+                            MoonshipRepository(FirebaseFirestore.getInstance(dbId))
+                        } else {
+                            MoonshipRepository(FirebaseFirestore.getInstance())
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
                 MoonshipViewModel(
                     repository = repo,
                     preferences = preferences,
                     aiRepository = AiRepository(),
                     currentUserId = currentUserId,
-                    isGuest = isGuest
+                    isGuest = isGuest || repo == null
                 )
             }
         }
@@ -259,10 +295,29 @@ private fun AuthenticatedMoonshipApp(
     var showTranslatorSheet by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var showAiNoteBuilder by remember { mutableStateOf(false) }
+    var showChristmasSnow by remember { mutableStateOf(isChristmasSeason()) }
+    var showChristmasGreeting by remember { mutableStateOf(isChristmasSeason()) }
+    var christmasJinglePlayed by remember { mutableStateOf(false) }
     var translatorInitialText by remember { mutableStateOf("") }
     var translatorReplaceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var snapTriggerKey by remember { mutableIntStateOf(0) }
     var snapDustColor by remember { mutableStateOf(CoralTerracotta) }
+
+    val triggerChristmasEasterEgg: () -> Unit = {
+        showChristmasSnow = true
+        showChristmasGreeting = true
+        if (!christmasJinglePlayed) {
+            christmasJinglePlayed = true
+            scope.launch { UiSoundPlayer.playChristmasJingle() }
+        }
+    }
+
+    LaunchedEffect(searchQuery) {
+        if (isChristmasKeyword(searchQuery)) {
+            triggerChristmasEasterEgg()
+        }
+    }
 
     val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
 
@@ -309,6 +364,11 @@ private fun AuthenticatedMoonshipApp(
                     viewModel.clearTranslation()
                     showTranslatorSheet = true
                 },
+                onOpenAiBuilder = {
+                    scope.launch { UiSoundPlayer.playClick() }
+                    showAiNoteBuilder = true
+                },
+                onChristmasTrigger = triggerChristmasEasterEgg,
                 onDeleteWithSnap = { target ->
                     haptics.snapDelete()
                     snapDustColor = parseHexColor(target.colorTheme)
@@ -453,6 +513,19 @@ private fun AuthenticatedMoonshipApp(
                 }
             }
         }
+
+        // Festive Christmas Easter Egg snow overlay (non-blocking, dismissible)
+        ChristmasSnowOverlay(
+            active = showChristmasSnow,
+            showGreetingBanner = showChristmasGreeting && activeNote == null && !showSocialScreen,
+            onDismissBanner = { showChristmasGreeting = false },
+            onDisableSnow = {
+                showChristmasSnow = false
+                showChristmasGreeting = false
+                christmasJinglePlayed = false
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     // --- Modals & Sheets ---
@@ -461,6 +534,13 @@ private fun AuthenticatedMoonshipApp(
             aiAnalysis = aiVoiceAnalysis,
             isAiBusy = isAiBusy,
             onAnalyzeWithAi = viewModel::analyzeVoiceWithAi,
+            onBuildNoteWithAi = { transcript ->
+                viewModel.clearVoiceAnalysis()
+                showVoiceSheet = false
+                viewModel.buildNoteWithAi(transcript) { newId ->
+                    activeNoteId = newId
+                }
+            },
             onSaveVoiceNote = { transcript, duration, waveform, analysis, audioPath, languageCode ->
                 val voiceBlock = NoteBlock(
                     type = "voice",
@@ -555,8 +635,9 @@ private fun AuthenticatedMoonshipApp(
                 if (isGuest) {
                     onExitGuest()
                 } else {
+                    val cm = try { CredentialManager.create(context) } catch (_: Exception) { null }
                     signOutUser(
-                        credentialManager = CredentialManager.create(context),
+                        credentialManager = cm,
                         scope = scope
                     )
                 }
@@ -654,6 +735,19 @@ private fun AuthenticatedMoonshipApp(
         ExportSheet(
             note = activeNote,
             onDismiss = { showExportSheet = false }
+        )
+    }
+
+    if (showAiNoteBuilder) {
+        AiNoteBuilderSheet(
+            isBusy = isAiBusy,
+            onGenerateNote = { prompt ->
+                viewModel.buildNoteWithAi(prompt) { newId ->
+                    showAiNoteBuilder = false
+                    activeNoteId = newId
+                }
+            },
+            onDismiss = { showAiNoteBuilder = false }
         )
     }
 }

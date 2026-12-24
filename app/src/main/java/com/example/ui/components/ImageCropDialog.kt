@@ -84,7 +84,7 @@ fun ImageCropDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(32.dp),
             color = Color(0xFF16161A),
             border = BorderStroke(1.dp, Color(0x28FFFFFF))
         ) {

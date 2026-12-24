@@ -75,12 +75,13 @@ fun ColorWheelDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(34.dp),
             color = Color(0xFF17171B),
-            border = BorderStroke(1.dp, Color(0x33FFFFFF))
+            border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+            shadowElevation = 14.dp
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -90,15 +91,25 @@ fun ColorWheelDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(selectedColor.toHexString(), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB5B5BE))
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(selectedColor)
-                                .border(1.5.dp, Color.White, CircleShape)
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF23232B),
+                        border = BorderStroke(1.dp, Color(0x28FFFFFF))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(selectedColor.toHexString(), style = MaterialTheme.typography.labelSmall, color = Color(0xFFD0D0DA))
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(selectedColor)
+                                    .border(1.5.dp, Color.White, CircleShape)
+                            )
+                        }
                     }
                 }
 
