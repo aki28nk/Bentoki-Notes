@@ -159,6 +159,82 @@ object UiSoundPlayer {
         )
     }
 
+    suspend fun playSleighBells() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        playNotes(
+            notes = listOf(
+                1046.50f to 65,
+                1318.51f to 65,
+                1567.98f to 70,
+                1318.51f to 65,
+                1567.98f to 90,
+                2093.00f to 120
+            ),
+            gapMs = 16,
+            gain = 0.14f
+        )
+    }
+
+    suspend fun playElfChime() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        playNotes(
+            notes = listOf(
+                587.33f to 75,   // D5
+                783.99f to 75,   // G5
+                987.77f to 85,   // B5
+                1174.66f to 140  // D6
+            ),
+            gapMs = 18,
+            gain = 0.18f
+        )
+    }
+
+    suspend fun playGiftPop() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        // Crisp celebratory unwrap pop + warm sparkling chord arpeggio
+        playTone(freqStart = 280f, freqEnd = 980f, durationMs = 95, gain = 0.28f)
+        playNotes(
+            notes = listOf(
+                523.25f to 80,
+                659.25f to 80,
+                783.99f to 80,
+                1046.50f to 140,
+                1318.51f to 210
+            ),
+            gapMs = 14,
+            gain = 0.19f
+        )
+    }
+
+    suspend fun playTrashCrumple() = withContext(Dispatchers.IO) {
+        if (!enabled) return@withContext
+        try {
+            val sampleRate = 22050
+            val durationMs = 180
+            val numSamples = (sampleRate * durationMs) / 1000
+            val pcm = ShortArray(numSamples)
+            var lp = 0f
+            for (i in 0 until numSamples) {
+                val t = i.toFloat() / numSamples
+                // Three quick crinkle bursts like crumpled paper dropping into a can
+                val burst = when {
+                    t < 0.28f -> sin(Math.PI * (t / 0.28f)).toFloat()
+                    t < 0.62f -> sin(Math.PI * ((t - 0.28f) / 0.34f)).toFloat() * 0.8f
+                    else -> exp(-(t - 0.62f) * 8f) * 0.55f
+                }
+                val noise = Random.nextFloat() * 2f - 1f
+                lp = lp * 0.55f + noise * 0.45f
+                val crinkle = (noise - lp) * 0.68f + lp * 0.32f
+                val thud = if (t > 0.6f) sin(2.0 * Math.PI * 115.0 * (t - 0.6f)).toFloat() * exp(-(t - 0.6f) * 14f) * 0.45f else 0f
+                val sample = (crinkle * burst * 0.36f + thud)
+                pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+            writeAndPlay(pcm, sampleRate, durationMs)
+        } catch (_: Exception) {
+        }
+    }
+
     private suspend fun playTone(
         freqStart: Float,
         freqEnd: Float,

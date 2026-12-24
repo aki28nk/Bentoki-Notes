@@ -528,7 +528,11 @@ fun NoteEditorScreen(
                         tint = ink,
                         animStyle = IconAnimStyle.ROTATE
                     )
-                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                        shape = RoundedCornerShape(28.dp)
+                    ) {
                         DropdownMenuItem(
                             text = { Text(if (useEasloTestMode) "Editor Look: Easlo (Test)" else "Editor Look: Classic") },
                             leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = SolarYellow) },
@@ -2013,6 +2017,7 @@ fun NoteEditorScreen(
     if (showAddTaskDialog) {
         AlertDialog(
             onDismissRequest = { showAddTaskDialog = false },
+            shape = RoundedCornerShape(30.dp),
             title = { Text("Add Task") },
             text = {
                 OutlinedTextField(
@@ -2038,6 +2043,7 @@ fun NoteEditorScreen(
     if (showPaperStyleDialog) {
         AlertDialog(
             onDismissRequest = { showPaperStyleDialog = false },
+            shape = RoundedCornerShape(30.dp),
             title = { Text("Paper Style") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2053,7 +2059,7 @@ fun NoteEditorScreen(
                                 mutate { it.copy(paperStyle = key) }
                                 showPaperStyleDialog = false
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = if (selected) SolarYellow.copy(alpha = 0.22f) else Color.Transparent,
                             border = BorderStroke(
                                 if (selected) 1.5.dp else 1.dp,
@@ -2078,6 +2084,7 @@ fun NoteEditorScreen(
     if (aiSummaryResult != null) {
         AlertDialog(
             onDismissRequest = onClearAiSummary,
+            shape = RoundedCornerShape(30.dp),
             title = { Text("Gemini Summary") },
             text = { Text(aiSummaryResult) },
             confirmButton = {

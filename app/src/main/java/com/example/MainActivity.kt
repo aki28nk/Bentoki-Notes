@@ -1,6 +1,8 @@
 package com.example
 
+import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,15 +56,19 @@ import com.example.ui.components.AdminPanelSheet
 import com.example.ui.components.AiNoteBuilderSheet
 import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.ChristmasSnowOverlay
+import com.example.ui.components.Dec25GiftBoxOverlay
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.components.LiquidGlassConfig
 import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
+import com.example.ui.components.SantaChariotFlightOverlay
+import com.example.ui.components.SantaWishLetterDialog
 import com.example.ui.components.SettingsSheet
 import com.example.ui.components.SocialShareSheet
 import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
+import com.example.ui.components.isChristmasDay
 import com.example.ui.components.isChristmasKeyword
 import com.example.ui.components.isChristmasSeason
 import com.example.ui.screens.AuthScreen
@@ -90,6 +96,25 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure Firebase App Check with launch intent BEFORE Compose UI or ViewModels
         configureAppCheck(this, intent)
+
+        // Request the display's highest supported refresh rate (90/120/144Hz) for silky animations
+        try {
+            val dm = getSystemService(DisplayManager::class.java)
+            val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+            val currentMode = display?.mode
+            if (display != null && currentMode != null) {
+                val bestMode = display.supportedModes
+                    .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                    .maxByOrNull { it.refreshRate }
+                if (bestMode != null && bestMode.refreshRate > currentMode.refreshRate) {
+                    window.attributes = window.attributes.apply {
+                        preferredDisplayModeId = bestMode.modeId
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Safely keep system default refresh rate on restricted OEM builds
+        }
 
         enableEdgeToEdge()
         setContent {
@@ -299,6 +324,10 @@ private fun AuthenticatedMoonshipApp(
     var showChristmasSnow by remember { mutableStateOf(isChristmasSeason()) }
     var showChristmasGreeting by remember { mutableStateOf(isChristmasSeason()) }
     var christmasJinglePlayed by remember { mutableStateOf(false) }
+    var showSantaWishDialog by remember { mutableStateOf(false) }
+    var showSantaFlight by remember { mutableStateOf(false) }
+    var pendingWishText by remember { mutableStateOf("") }
+    var showDec25Gift by remember { mutableStateOf(isChristmasDay()) }
     var translatorInitialText by remember { mutableStateOf("") }
     var translatorReplaceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var snapTriggerKey by remember { mutableIntStateOf(0) }
@@ -371,6 +400,7 @@ private fun AuthenticatedMoonshipApp(
                 onChristmasTrigger = triggerChristmasEasterEgg,
                 onDeleteWithSnap = { target ->
                     haptics.snapDelete()
+                    scope.launch { UiSoundPlayer.playTrashCrumple() }
                     snapDustColor = parseHexColor(target.colorTheme)
                     snapTriggerKey++
                     activeNoteId = null
@@ -447,6 +477,7 @@ private fun AuthenticatedMoonshipApp(
                 onToggleChecklistItem = viewModel::toggleChecklistItem,
                 onDeleteNoteWithSnap = { target ->
                     haptics.snapDelete()
+                    scope.launch { UiSoundPlayer.playTrashCrumple() }
                     snapDustColor = parseHexColor(target.colorTheme)
                     snapTriggerKey++
                     viewModel.softDeleteWithUndo(target)
@@ -456,7 +487,11 @@ private fun AuthenticatedMoonshipApp(
                 onToggleGridView = { viewModel.setGridView(!prefs.gridView) },
                 onOpenCategories = { showCategorySheet = true },
                 onOpenSocialMenu = { showSocialScreen = true },
-                onOpenSettings = { showSettingsSheet = true }
+                onOpenSettings = { showSettingsSheet = true },
+                onOpenChristmasTree = {
+                    scope.launch { UiSoundPlayer.playClick() }
+                    showSantaWishDialog = true
+                }
             )
         }
 
@@ -514,10 +549,11 @@ private fun AuthenticatedMoonshipApp(
             }
         }
 
-        // Festive Christmas Easter Egg snow overlay (non-blocking, dismissible)
+        // Festive Christmas snow overlay — HOME SCREEN ONLY (zero frame loop overhead in notes/social)
+        val onHomeScreen = activeNote == null && !showSocialScreen
         ChristmasSnowOverlay(
-            active = showChristmasSnow,
-            showGreetingBanner = showChristmasGreeting && activeNote == null && !showSocialScreen,
+            active = showChristmasSnow && onHomeScreen,
+            showGreetingBanner = showChristmasGreeting && onHomeScreen,
             onDismissBanner = { showChristmasGreeting = false },
             onDisableSnow = {
                 showChristmasSnow = false
@@ -525,6 +561,54 @@ private fun AuthenticatedMoonshipApp(
                 christmasJinglePlayed = false
             },
             modifier = Modifier.fillMaxSize()
+        )
+
+        // Santa's reindeer chariot wish delivery & Elf confirmation pop-up (Home Screen)
+        SantaChariotFlightOverlay(
+            active = showSantaFlight && onHomeScreen,
+            wishText = pendingWishText,
+            onComplete = {
+                showSantaFlight = false
+                pendingWishText = ""
+            }
+        )
+
+        // Dec 25 interactive Gift Box with snow + chocolate-chip cookie burst (Home Screen)
+        Dec25GiftBoxOverlay(
+            visible = showDec25Gift && onHomeScreen && !showSantaFlight,
+            onOpenedSound = {
+                haptics.success()
+                scope.launch { UiSoundPlayer.playGiftPop() }
+            },
+            onDismiss = { showDec25Gift = false }
+        )
+    }
+
+    if (showSantaWishDialog) {
+        SantaWishLetterDialog(
+            snowEnabled = showChristmasSnow,
+            onToggleSnow = {
+                if (showChristmasSnow) {
+                    showChristmasSnow = false
+                    showChristmasGreeting = false
+                    christmasJinglePlayed = false
+                } else {
+                    showChristmasSnow = true
+                    showChristmasGreeting = true
+                    scope.launch { UiSoundPlayer.playChristmasJingle() }
+                }
+            },
+            onSendWishToSanta = { wish ->
+                showSantaWishDialog = false
+                pendingWishText = wish
+                showSantaFlight = true
+                scope.launch { UiSoundPlayer.playSleighBells() }
+            },
+            onPreviewDec25Gift = {
+                showSantaWishDialog = false
+                showDec25Gift = true
+            },
+            onDismiss = { showSantaWishDialog = false }
         )
     }
 

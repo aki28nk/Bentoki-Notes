@@ -101,6 +101,7 @@ import com.example.data.UserProfile
 import com.example.ui.DeletedToastItem
 import com.example.ui.components.AnimatedIconButton
 import com.example.ui.components.AvatarCircle
+import com.example.ui.components.ChristmasTreeIconButton
 import com.example.ui.components.CircleIconActionButton
 import com.example.ui.components.GradientStatusBarScrim
 import com.example.ui.components.IconAnimStyle
@@ -150,6 +151,7 @@ fun DashboardScreen(
     onOpenCategories: () -> Unit,
     onOpenSocialMenu: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenChristmasTree: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
@@ -288,16 +290,30 @@ fun DashboardScreen(
                         }
                     }
                 } else {
-                    Text(
-                        text = "My\nNotes",
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 38.sp,
-                            lineHeight = 40.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = (-0.8).sp
-                        ),
-                        color = onCanvas
-                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "My\nNotes",
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 38.sp,
+                                lineHeight = 40.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.8).sp
+                            ),
+                            color = onCanvas
+                        )
+                        ChristmasTreeIconButton(
+                            onClick = {
+                                haptics.tap()
+                                onOpenChristmasTree()
+                            },
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .testTag("dashboard_christmas_tree_button")
+                        )
+                    }
                 }
 
                 Row(
@@ -322,8 +338,8 @@ fun DashboardScreen(
                         testTag = "dashboard_social_button"
                     )
 
-                    // Rounded-square animated 4-dot menu button (::) matching reference
-                    val menuShape = RoundedCornerShape(14.dp)
+                    // Smooth circular animated 4-dot menu button (::)
+                    val menuShape = CircleShape
                     Surface(
                         shape = menuShape,
                         color = if (isDark) Color(0xFF1A1A1F) else Color(0xFFF0EDE6),
@@ -704,7 +720,7 @@ fun DashboardScreen(
                 .padding(bottom = 96.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(32.dp),
                 color = if (isDark) Color(0xFF19191F) else Color(0xFFFFFFFF),
                 border = BorderStroke(1.dp, borderCol),
                 shadowElevation = 8.dp
@@ -713,11 +729,11 @@ fun DashboardScreen(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CreateQuickChip("Note", Icons.Rounded.Add, WarmCream) {
+                    CreateQuickChip("Note", Icons.Rounded.Add, WarmCream, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote("text", "#F5EED8", emptyList())
                     }
-                    CreateQuickChip("To-do", Icons.Rounded.Checklist, CoralTerracotta) {
+                    CreateQuickChip("To-do", Icons.Rounded.Checklist, CoralTerracotta, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote(
                             "checklist",
@@ -725,11 +741,11 @@ fun DashboardScreen(
                             listOf(ChecklistItem(text = "First task", done = false))
                         )
                     }
-                    CreateQuickChip("Image", Icons.Rounded.Image, SolarYellow) {
+                    CreateQuickChip("Image", Icons.Rounded.Image, SolarYellow, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote("image", "#F8D856", emptyList())
                     }
-                    CreateQuickChip("Folder", Icons.Rounded.CreateNewFolder, SageGreen) {
+                    CreateQuickChip("Folder", Icons.Rounded.CreateNewFolder, SageGreen, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote("collection", "#F5EED8", emptyList())
                     }
@@ -773,7 +789,7 @@ fun DashboardScreen(
                         .fillMaxWidth(0.82f)
                         .clickable(enabled = false) {},
                     color = if (isDark) Color(0xFF111115) else LightCanvas,
-                    shape = RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp),
+                    shape = RoundedCornerShape(topEnd = 36.dp, bottomEnd = 36.dp),
                     border = BorderStroke(1.dp, borderCol)
                 ) {
                     Column(
@@ -824,7 +840,7 @@ fun DashboardScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(surfaceBg)
                                         .clickable {
                                             showLeftNotesDrawer = false
@@ -874,7 +890,7 @@ fun DashboardScreen(
                         .fillMaxWidth(0.78f)
                         .clickable(enabled = false) {},
                     color = if (isDark) Color(0xFF111115) else LightCanvas,
-                    shape = RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp),
+                    shape = RoundedCornerShape(topStart = 36.dp, bottomStart = 36.dp),
                     border = BorderStroke(1.dp, borderCol)
                 ) {
                     Column(
@@ -1007,12 +1023,13 @@ private fun CreateQuickChip(
     label: String,
     icon: ImageVector,
     color: Color,
+    labelColor: Color,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
@@ -1023,7 +1040,7 @@ private fun CreateQuickChip(
             Icon(icon, contentDescription = label, tint = Color(0xFF141414), modifier = Modifier.size(20.dp))
         }
         Spacer(modifier = Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = WarmCream)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = labelColor)
     }
 }
 
@@ -1042,7 +1059,7 @@ private fun DrawerActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(surface)
             .testTag(testTag)
             .clickable(onClick = onClick)
