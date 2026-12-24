@@ -25,7 +25,8 @@ data class AppPreferences(
     val glassBlur: Float = 14f,
     val glassBorderGlow: Float = 0.65f,
     val glassColorMode: String = "white",
-    val autoCheckUpdates: Boolean = true
+    val autoCheckUpdates: Boolean = true,
+    val skippedUpdateVersion: String = ""
 )
 
 class MoonshipPreferences(private val context: Context) {
@@ -43,6 +44,7 @@ class MoonshipPreferences(private val context: Context) {
         val GLASS_BORDER_GLOW = floatPreferencesKey("glass_border_glow")
         val GLASS_COLOR_MODE = stringPreferencesKey("glass_color_mode_v2")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.moonshipDataStore.data.map { prefs ->
@@ -59,7 +61,8 @@ class MoonshipPreferences(private val context: Context) {
             glassBlur = prefs[Keys.GLASS_BLUR] ?: 14f,
             glassBorderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: 0.65f,
             glassColorMode = prefs[Keys.GLASS_COLOR_MODE] ?: "white",
-            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: ""
         )
     }
 
@@ -120,6 +123,10 @@ class MoonshipPreferences(private val context: Context) {
 
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.moonshipDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setSkippedUpdateVersion(version: String) {
+        context.moonshipDataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = version.trim() }
     }
 
     suspend fun resetGlassSettings() {

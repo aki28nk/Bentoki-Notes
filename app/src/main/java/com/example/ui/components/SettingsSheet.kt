@@ -107,6 +107,7 @@ fun SettingsSheet(
     onToggleHaptics: (Boolean) -> Unit,
     onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
     onOpenAdminPanel: () -> Unit = {},
     onClaimAdminCode: (String, (Boolean, String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     onToggleGlassEnabled: (Boolean) -> Unit = {},
@@ -636,23 +637,35 @@ fun SettingsSheet(
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
-                                Button(
-                                    onClick = {
-                                        haptics.tap()
-                                        runCatching {
-                                            val uri = Uri.parse(updateInfo.downloadPageUrl)
-                                            if (uri.scheme == "https") {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            haptics.tap()
+                                            onOpenUpdateDialog()
+                                        },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
+                                        modifier = Modifier.height(48.dp).testTag("settings_view_update_button")
+                                    ) {
+                                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Update Now")
+                                    }
+                                    IosPillButton(
+                                        text = "Release",
+                                        onClick = {
+                                            haptics.tap()
+                                            runCatching {
+                                                val uri = Uri.parse(updateInfo.downloadPageUrl)
+                                                if (uri.scheme == "https") {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                                }
                                             }
-                                        }
-                                    },
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
-                                    modifier = Modifier.height(48.dp).testTag("settings_open_release_button")
-                                ) {
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Open Release Page")
+                                        },
+                                        containerColor = Color(0xFF2D2D36),
+                                        contentColor = WarmCream,
+                                        testTag = "settings_open_release_button"
+                                    )
                                 }
                             }
                         }

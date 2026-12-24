@@ -245,6 +245,10 @@ class MoonshipViewModel(
     fun setGlassBorderGlow(value: Float) = viewModelScope.launch { preferences.setGlassBorderGlow(value) }
     fun setGlassColorMode(mode: String) = viewModelScope.launch { preferences.setGlassColorMode(mode) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
+    fun skipUpdateVersion(version: String) = viewModelScope.launch {
+        preferences.setSkippedUpdateVersion(version)
+        _bannerMessage.value = "Skipped update v$version"
+    }
     fun resetGlassSettings() = viewModelScope.launch { preferences.resetGlassSettings() }
     fun markIntroSeen() = viewModelScope.launch { preferences.setIntroSeen(true) }
 

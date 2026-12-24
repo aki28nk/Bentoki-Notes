@@ -52,6 +52,7 @@ import com.example.ui.MoonshipViewModel
 import com.example.ui.components.AdminPanelSheet
 import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.ExportSheet
+import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.components.LiquidGlassConfig
 import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
@@ -256,10 +257,21 @@ private fun AuthenticatedMoonshipApp(
     var showExportSheet by remember { mutableStateOf(false) }
     var showAdminPanel by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var translatorInitialText by remember { mutableStateOf("") }
     var translatorReplaceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var snapTriggerKey by remember { mutableIntStateOf(0) }
     var snapDustColor by remember { mutableStateOf(CoralTerracotta) }
+
+    val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
+
+    LaunchedEffect(availableUpdate?.latestVersion) {
+        val ver = availableUpdate?.latestVersion
+        if (ver != null && ver != dismissedUpdateVersion) {
+            showUpdateDialog = true
+        }
+    }
 
     val allNotes = (notesState as? UiState.Success)?.data.orEmpty()
     val activeNote = allNotes.firstOrNull { it.id == activeNoteId }
@@ -414,6 +426,33 @@ private fun AuthenticatedMoonshipApp(
                 }
             }
         }
+
+        // Subtle "Update ready" pill on Dashboard if user tapped Later
+        AnimatedVisibility(
+            visible = availableUpdate != null && bannerMessage == null && activeNote == null && !showSocialScreen && !showUpdateDialog,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 8.dp)
+        ) {
+            if (availableUpdate != null) {
+                Surface(
+                    onClick = { showUpdateDialog = true },
+                    shape = CircleShape,
+                    color = Color(0xFF1D1D24),
+                    shadowElevation = 6.dp
+                ) {
+                    Text(
+                        text = "Update v${availableUpdate.latestVersion} ready • Tap to update",
+                        color = com.example.ui.theme.SolarYellow,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
     }
 
     // --- Modals & Sheets ---
@@ -492,6 +531,12 @@ private fun AuthenticatedMoonshipApp(
             onToggleHaptics = viewModel::setHapticsEnabled,
             onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
             onCheckForUpdates = { viewModel.checkForUpdates(silent = false) },
+            onOpenUpdateDialog = {
+                showSettingsSheet = false
+                if (updateInfo?.hasUpdate == true) {
+                    showUpdateDialog = true
+                }
+            },
             onOpenAdminPanel = {
                 showSettingsSheet = false
                 showAdminPanel = true
@@ -587,6 +632,20 @@ private fun AuthenticatedMoonshipApp(
             onDismiss = {
                 viewModel.clearCollaboratorSearch()
                 showShareSheet = false
+            }
+        )
+    }
+
+    if (showUpdateDialog && updateInfo?.hasUpdate == true) {
+        InAppUpdateDialog(
+            updateInfo = updateInfo!!,
+            onSkipVersion = { ver ->
+                dismissedUpdateVersion = ver
+                viewModel.skipUpdateVersion(ver)
+            },
+            onDismiss = {
+                dismissedUpdateVersion = updateInfo?.latestVersion
+                showUpdateDialog = false
             }
         )
     }

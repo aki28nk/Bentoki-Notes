@@ -13,8 +13,18 @@ data class AppUpdateInfo(
     val releaseNotes: String,
     val downloadPageUrl: String,
     val hasUpdate: Boolean,
+    val releaseTitle: String = "",
+    val publishedAt: String = "",
+    val apkAssetName: String = "",
+    val apkAssetSizeBytes: Long = 0L,
     val checkedAtMs: Long = System.currentTimeMillis()
-)
+) {
+    fun formattedApkSize(): String? {
+        if (apkAssetSizeBytes <= 0L) return null
+        val mb = apkAssetSizeBytes.toDouble() / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format("%.1f MB", mb) else "${(apkAssetSizeBytes / 1024L).coerceAtLeast(1L)} KB"
+    }
+}
 
 data class WhatsNewEntry(
     val version: String,
@@ -83,9 +93,27 @@ object AppUpdateChecker {
             val json = JSONObject(body)
             val rawTag = json.optString("tag_name", BuildConfig.VERSION_NAME).removePrefix("v").removePrefix("V").trim()
             val htmlUrl = json.optString("html_url", RELEASES_WEB_URL).let {
-                if (it.startsWith("https://")) it else RELEASES_WEB_URL
+                if (it.startsWith("https://github.com/")) it else RELEASES_WEB_URL
             }
-            val notes = json.optString("body", "").trim().take(600)
+            val notes = json.optString("body", "").trim().take(1200)
+            val releaseTitle = json.optString("name", "").trim()
+            val publishedDate = json.optString("published_at", "").take(10)
+
+            var apkName = ""
+            var apkSize = 0L
+            val assets = json.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkName = name
+                        apkSize = asset.optLong("size", 0L)
+                        break
+                    }
+                }
+            }
+
             val newer = isVersionNewer(rawTag, BuildConfig.VERSION_NAME)
             Result.success(
                 AppUpdateInfo(
@@ -93,7 +121,11 @@ object AppUpdateChecker {
                     latestVersion = rawTag.ifBlank { BuildConfig.VERSION_NAME },
                     releaseNotes = notes.ifBlank { "New improvements and fixes are available." },
                     downloadPageUrl = htmlUrl,
-                    hasUpdate = newer
+                    hasUpdate = newer,
+                    releaseTitle = releaseTitle,
+                    publishedAt = publishedDate,
+                    apkAssetName = apkName,
+                    apkAssetSizeBytes = apkSize
                 )
             )
         } catch (e: Exception) {
