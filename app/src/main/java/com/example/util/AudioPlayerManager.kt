@@ -5,6 +5,8 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.PlaybackParams
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import java.io.File
@@ -19,6 +21,20 @@ import java.util.UUID
 class VoiceAudioRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var activeFile: File? = null
+
+    fun isRecording(): Boolean = recorder != null
+
+    /** Returns normalized live microphone amplitude in [0.06f, 1.0f] during active recording. */
+    fun maxAmplitudeNormalized(): Float {
+        val r = recorder ?: return 0.06f
+        return try {
+            val raw = r.maxAmplitude // 0..32767
+            val scaled = kotlin.math.sqrt((raw / 22000f).coerceIn(0f, 1f))
+            scaled.coerceIn(0.06f, 1f)
+        } catch (_: Exception) {
+            0.06f
+        }
+    }
 
     fun startRecording(): String? {
         stopRecording()
@@ -43,7 +59,7 @@ class VoiceAudioRecorder(private val context: Context) {
             activeFile = file
             file.absolutePath
         } catch (e: Exception) {
-            Log.w("VoiceAudioRecorder", "Local audio capture unavailable (likely SpeechRecognizer holds mic): ${e.message}")
+            Log.w("VoiceAudioRecorder", "Local audio capture unavailable: ${e.message}")
             activeFile?.delete()
             activeFile = null
             recorder = null
@@ -85,10 +101,16 @@ class VoiceNotePlayer(
     private val context: Context,
     private val onFinished: () -> Unit = {}
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaPlayer: MediaPlayer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var usingTts = false
+
+    private fun notifyFinishedOnMain() {
+        if (Looper.myLooper() == Looper.getMainLooper()) onFinished()
+        else mainHandler.post { onFinished() }
+    }
 
     fun hasRealAudio(audioPath: String): Boolean =
         audioPath.isNotBlank() && File(audioPath).let { it.exists() && it.length() > 256L }
@@ -134,8 +156,10 @@ class VoiceNotePlayer(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speed != 1.0f) {
                         playbackParams = PlaybackParams().setSpeed(speed.coerceIn(0.5f, 2.5f))
                     }
-                    setOnCompletionListener {
-                        onFinished()
+                    setOnCompletionListener { notifyFinishedOnMain() }
+                    setOnErrorListener { _, _, _ ->
+                        notifyFinishedOnMain()
+                        true
                     }
                     start()
                 }

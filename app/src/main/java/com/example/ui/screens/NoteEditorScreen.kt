@@ -168,9 +168,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.UUID
 import com.example.ui.components.BrushControlPanel
-import com.example.ui.components.SketchToolPickerStrip
+import com.example.ui.components.PencilKitFloatingDock
 import com.example.ui.components.isChristmasKeyword
 import com.example.util.UiSoundPlayer
+import androidx.compose.ui.draw.clipToBounds
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -225,7 +229,7 @@ fun NoteEditorScreen(
     var eraserIntensity by remember { mutableFloatStateOf(0.85f) }
     var extraScrollSpaceDp by remember(note.id) { mutableFloatStateOf(420f) }
     var brushColor by remember(draft.colorTheme) {
-        mutableStateOf(parseHexColor(draft.colorTheme).contrastingInk())
+        mutableStateOf(Color(0xFF0B0B0F))
     }
     val liveStrokePoints = remember { mutableStateListOf<StrokePoint>() }
     val redoStrokes = remember(note.id) { mutableStateListOf<StrokeData>() }
@@ -239,6 +243,8 @@ fun NoteEditorScreen(
     var showFontSizePopup by remember { mutableStateOf(false) }
     var sizeSliderDraft by remember { mutableFloatStateOf(16f) }
     var showPaperStyleDialog by remember { mutableStateOf(false) }
+    // Temporary Easlo Journal minimalist editor look (easy 1-tap toggle in ⋯ menu!)
+    var useEasloTestMode by remember { mutableStateOf(true) }
 
     // Auto-draft save debounce (only triggers after edits!)
     var dirtyCount by remember { mutableStateOf(0) }
@@ -291,11 +297,15 @@ fun NoteEditorScreen(
         dirtyCount++
     }
 
-    val pageColor = parseHexColor(draft.colorTheme)
-    val ink = pageColor.contrastingInk()
-    val muted = pageColor.contrastingMutedInk()
-    val controlBg = pageColor.tintedControlSurface(0.16f)
+    val pageColor = if (useEasloTestMode && draft.paperStyle == "none") Color.White else parseHexColor(draft.colorTheme)
+    val ink = if (useEasloTestMode && draft.paperStyle == "none") Color(0xFF141416) else pageColor.contrastingInk()
+    val muted = if (useEasloTestMode && draft.paperStyle == "none") Color(0xFF8C8F96) else pageColor.contrastingMutedInk()
+    val controlBg = if (useEasloTestMode && draft.paperStyle == "none") Color(0xFFF3F4F6) else pageColor.tintedControlSurface(0.16f)
     val toolbarGlass = if (pageColor.isDarkSurface()) pageColor.copy(alpha = 0.85f) else CreamToolbarGlass
+    val formattedDateLabel = remember(draft.id, draft.createdAt) {
+        val date = draft.createdAt?.toDate() ?: Date()
+        SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(date)
+    }
 
     // Back handler exits active mini-bar or saves & pops cleanly
     BackHandler {
@@ -392,78 +402,91 @@ fun NoteEditorScreen(
                     testTag = "editor_back_button"
                 )
 
-                // Shared status or subtle sync label
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable {
-                            haptics.tap()
-                            onOpenShareSheet()
-                        }
-                        .padding(horizontal = 6.dp)
-                ) {
-                    if (draft.isSharedWithOthers()) {
+                // Centered date header in Easlo test mode (matches Image #2), else shared/sync status
+                if (useEasloTestMode) {
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
-                            "Shared",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = ink.copy(alpha = 0.85f),
-                            maxLines = 1
-                        )
-                        // High-contrast double-ring teal badge matching reference image
-                        val badgeProfiles = draft.collaboratorProfiles
-                        val primaryCol = badgeProfiles.firstOrNull()
-                        val badgeInitial = primaryCol?.displayName?.takeIf { it.isNotBlank() }?.first()?.uppercase()
-                            ?: primaryCol?.username?.takeIf { it.isNotBlank() }?.first()?.uppercase()
-                            ?: if (draft.memberUids.size > 2) "${draft.memberUids.size}" else "M"
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .border(1.dp, ink.copy(alpha = 0.35f), CircleShape)
-                                .padding(2.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF008B9F)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (primaryCol != null && primaryCol.photoUrl.isNotBlank()) {
-                                AvatarCircle(
-                                    photoRef = primaryCol.photoUrl,
-                                    displayName = badgeInitial,
-                                    size = 24.dp,
-                                    borderColor = Color.White,
-                                    borderWidth = 1.dp
-                                )
-                            } else {
-                                Text(
-                                    text = badgeInitial,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = saveStatus,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = muted,
+                            text = if (draft.isSharedWithOthers()) "Shared • $formattedDateLabel" else formattedDateLabel,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                haptics.tap()
+                                onOpenShareSheet()
+                            }
+                            .padding(horizontal = 6.dp)
+                    ) {
+                        if (draft.isSharedWithOthers()) {
+                            Text(
+                                "Shared",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                color = ink.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                            val badgeProfiles = draft.collaboratorProfiles
+                            val primaryCol = badgeProfiles.firstOrNull()
+                            val badgeInitial = primaryCol?.displayName?.takeIf { it.isNotBlank() }?.first()?.uppercase()
+                                ?: primaryCol?.username?.takeIf { it.isNotBlank() }?.first()?.uppercase()
+                                ?: if (draft.memberUids.size > 2) "${draft.memberUids.size}" else "M"
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .border(1.dp, ink.copy(alpha = 0.35f), CircleShape)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF008B9F)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (primaryCol != null && primaryCol.photoUrl.isNotBlank()) {
+                                    AvatarCircle(
+                                        photoRef = primaryCol.photoUrl,
+                                        displayName = badgeInitial,
+                                        size = 24.dp,
+                                        borderColor = Color.White,
+                                        borderWidth = 1.dp
+                                    )
+                                } else {
+                                    Text(
+                                        text = badgeInitial,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = saveStatus,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
-                // Minimalist iOS-style Save pill (saves & returns to home screen)
-                IosPillButton(
-                    text = "Save",
-                    onClick = {
-                        haptics.success()
-                        onSave(draft, false)
-                    },
-                    containerColor = ink,
-                    contentColor = pageColor,
-                    testTag = "editor_save_button"
-                )
+                    IosPillButton(
+                        text = "Save",
+                        onClick = {
+                            haptics.success()
+                            onSave(draft, false)
+                        },
+                        containerColor = ink,
+                        contentColor = pageColor,
+                        testTag = "editor_save_button"
+                    )
+                }
 
                 // Visible Delete button on every note (animated shake!)
                 AnimatedIconButton(
@@ -506,6 +529,24 @@ fun NoteEditorScreen(
                         animStyle = IconAnimStyle.ROTATE
                     )
                     DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (useEasloTestMode) "Editor Look: Easlo (Test)" else "Editor Look: Classic") },
+                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = SolarYellow) },
+                            onClick = {
+                                showMoreMenu = false
+                                useEasloTestMode = !useEasloTestMode
+                                haptics.tick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Save & Close") },
+                            leadingIcon = { Icon(Icons.Rounded.Check, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                haptics.success()
+                                onSave(draft, false)
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text(if (draft.important) "Remove Important" else "Mark Important") },
                             leadingIcon = {
@@ -680,7 +721,7 @@ fun NoteEditorScreen(
 
                     val scrollModifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(rememberScrollState(), enabled = !isDrawMode)
                         .padding(
                             start = if (isRuled) 44.dp else 22.dp,
                             end = 22.dp,
@@ -1085,31 +1126,35 @@ fun NoteEditorScreen(
                     // --- Direct On-Page Geometric Shapes Layer ---
                     ShapesOverlayLayer(shapes = pageShapes)
 
-                    // --- Direct On-Page Freehand Pressure-Sensitive Drawing Canvas (with offscreen DstOut Eraser Intensity!) ---
+                    // --- Direct On-Page Freehand Pressure-Sensitive Drawing Canvas (clipped + offscreen DstOut Eraser Intensity!) ---
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
+                            .clipToBounds()
                             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                             .then(
-                                if (isDrawMode) Modifier.pointerInput(brushTip, brushSizePx, brushOpacity, eraserIntensity, brushColor, pageIdx) {
+                                if (isDrawMode && brushTip != "lasso") Modifier.pointerInput(brushTip, brushSizePx, brushOpacity, eraserIntensity, brushColor, pageIdx) {
                                     detectDragGestures(
                                         onDragStart = { start ->
                                             liveStrokePoints.clear()
                                             liveStrokePoints.add(
                                                 StrokePoint(
-                                                    (start.x / size.width).toDouble(),
-                                                    (start.y / size.height).toDouble(),
+                                                    (start.x / size.width.coerceAtLeast(1)).toDouble(),
+                                                    (start.y / size.height.coerceAtLeast(1)).toDouble(),
                                                     0.6
                                                 )
                                             )
                                         },
                                         onDrag = { change, _ ->
+                                            change.consume()
                                             val last = liveStrokePoints.lastOrNull()
-                                            val nx = (change.position.x / size.width).toDouble().coerceIn(0.0, 1.0)
-                                            val ny = (change.position.y / size.height).toDouble().coerceIn(0.0, 1.0)
+                                            val nx = (change.position.x / size.width.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0)
+                                            val ny = (change.position.y / size.height.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0)
                                             val dist = if (last != null) hypot(nx - last.x, ny - last.y) else 0.01
-                                            val pressure = (1.15 - dist * 14.0).coerceIn(0.32, 1.25)
-                                            liveStrokePoints.add(StrokePoint(nx, ny, pressure))
+                                            if (dist >= 0.002) {
+                                                val pressure = (1.15 - dist * 14.0).coerceIn(0.32, 1.25)
+                                                liveStrokePoints.add(StrokePoint(nx, ny, pressure))
+                                            }
                                         },
                                         onDragEnd = {
                                             if (liveStrokePoints.size >= 2) {
@@ -1125,7 +1170,8 @@ fun NoteEditorScreen(
                                                 mutate { n -> n.copy(strokes = n.strokes + newStroke) }
                                             }
                                             liveStrokePoints.clear()
-                                        }
+                                        },
+                                        onDragCancel = { liveStrokePoints.clear() }
                                     )
                                 } else Modifier
                             )
@@ -1152,7 +1198,10 @@ fun NoteEditorScreen(
                             val blend = if (isEraser) BlendMode.DstOut else BlendMode.SrcOver
                             val baseW = stroke.widthPx.toFloat().coerceAtLeast(1.5f)
                             val tipMult = when (stroke.tip) {
-                                "marker" -> 1.8f
+                                "fineliner" -> 0.55f
+                                "color_pencil" -> 1.15f
+                                "crayon" -> 1.95f
+                                "marker" -> 1.85f
                                 "calligraphy" -> 2.1f
                                 "highlighter" -> 3.0f
                                 "eraser" -> 3.4f
@@ -1298,7 +1347,69 @@ fun NoteEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AnimatedVisibility(visible = isDrawMode && (showSizeSlider || brushTip == "eraser")) {
+                // Easlo Journal template prompt cards (only shown in temporary Easlo test mode when note has little text)
+                val showTemplates = useEasloTestMode && !isDrawMode && bottomMode == EditorBottomMode.TOOLS &&
+                    draft.title.isBlank() && draft.blocks.all { it.text.isBlank() } && draft.checklistItems.isEmpty()
+                if (showTemplates) {
+                    val promptTemplates = listOf(
+                        "Daily Gratitude" to "Today I am grateful for ",
+                        "Morning Intention" to "Today I want to focus on ",
+                        "Quick Thought" to "Right now I'm thinking about ",
+                        "Evening Reflection" to "Best moment today was ",
+                        "Meeting Notes" to "Key takeaways & next steps:\n• "
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        promptTemplates.forEach { (tplTitle, tplBody) ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color(0xFFF3F4F6),
+                                modifier = Modifier
+                                    .width(178.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        haptics.tap()
+                                        scope.launch { UiSoundPlayer.playClick() }
+                                        mutate { n ->
+                                            val updatedBlocks = if (n.blocks.isEmpty()) {
+                                                listOf(NoteBlock(type = "paragraph", text = tplBody, pageIndex = pagerState.currentPage))
+                                            } else {
+                                                n.blocks.mapIndexed { i, b -> if (i == 0 && b.text.isBlank()) b.copy(text = tplBody) else b }
+                                            }
+                                            n.copy(title = tplTitle, blocks = updatedBlocks)
+                                        }
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = tplTitle,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFF141416),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = tplBody.trim(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF6B7280),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = isDrawMode && showSizeSlider) {
                     BrushControlPanel(
                         brushTip = brushTip,
                         brushSizePx = brushSizePx,
@@ -1308,6 +1419,12 @@ fun NoteEditorScreen(
                         onSizeChange = { brushSizePx = it },
                         onOpacityChange = { v ->
                             if (brushTip == "eraser") eraserIntensity = v else brushOpacity = v
+                        },
+                        onClearPageStrokes = {
+                            haptics.snapDelete()
+                            mutate { n ->
+                                n.copy(strokes = n.strokes.filterNot { !n.slidePagesEnabled || it.pageIndex == pagerState.currentPage })
+                            }
                         }
                     )
                 }
@@ -1407,9 +1524,13 @@ fun NoteEditorScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding(),
-                    color = KeyboardBarSurface,
+                    color = when {
+                        bottomMode == EditorBottomMode.DRAW -> Color.Transparent
+                        useEasloTestMode -> Color(0xFFF8F8FA)
+                        else -> KeyboardBarSurface
+                    },
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                    tonalElevation = 2.dp
+                    tonalElevation = if (bottomMode == EditorBottomMode.DRAW) 0.dp else 2.dp
                 ) {
                     when (bottomMode) {
                         EditorBottomMode.TOOLS -> {
@@ -1521,120 +1642,76 @@ fun NoteEditorScreen(
                         }
 
                         EditorBottomMode.DRAW -> {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .padding(vertical = 8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SketchToolPickerStrip(
-                                        selectedTip = brushTip,
-                                        brushColor = brushColor,
-                                        onSelectTip = { tip ->
-                                            haptics.tick()
-                                            scope.launch { UiSoundPlayer.playBrushSelect() }
-                                            brushTip = tip
-                                            brushOpacity = when (tip) {
-                                                "highlighter" -> 0.36f
-                                                "pencil" -> 0.72f
-                                                "spray" -> 0.65f
-                                                "stamp_snow" -> 0.90f
-                                                else -> 0.96f
-                                            }
-                                            if (tip == "stamp_snow") {
-                                                brushColor = Color(0xFF7DD3FC)
-                                                onChristmasTrigger()
-                                            }
+                                PencilKitFloatingDock(
+                                    selectedTip = brushTip,
+                                    brushColor = brushColor,
+                                    canUndo = draft.strokes.isNotEmpty(),
+                                    canRedo = redoStrokes.isNotEmpty(),
+                                    showRuler = showRuler,
+                                    showBrushPanel = showSizeSlider,
+                                    showShapePicker = showShapePicker,
+                                    onSelectTip = { tip ->
+                                        haptics.tick()
+                                        scope.launch { UiSoundPlayer.playBrushSelect() }
+                                        brushTip = tip
+                                        brushOpacity = when (tip) {
+                                            "highlighter" -> 0.36f
+                                            "pencil" -> 0.72f
+                                            "color_pencil" -> 0.80f
+                                            "crayon" -> 0.78f
+                                            "spray" -> 0.62f
+                                            "stamp_snow" -> 0.90f
+                                            else -> 0.96f
                                         }
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(if (showSizeSlider) Color.White else Color(0xFF26262C))
-                                            .clickable {
-                                                haptics.tick()
-                                                showSizeSlider = !showSizeSlider
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("${brushSizePx.toInt()}", style = MaterialTheme.typography.labelSmall, color = if (showSizeSlider) Color(0xFF141416) else Color.White)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(brushColor)
-                                            .border(2.dp, Color.White, CircleShape)
-                                            .clickable { showBrushColorWheel = true }
-                                    )
-                                    AnimatedIconButton(
-                                        icon = Icons.Rounded.Straighten,
-                                        contentDescription = "Toggle ruler",
-                                        tint = if (showRuler) CoralTerracotta else Color.White,
-                                        animStyle = IconAnimStyle.BOUNCE,
-                                        onClick = { showRuler = !showRuler }
-                                    )
-                                    AnimatedIconButton(
-                                        icon = Icons.Rounded.Category,
-                                        contentDescription = "Toggle shapes",
-                                        tint = if (showShapePicker) CoralTerracotta else Color.White,
-                                        animStyle = IconAnimStyle.BOUNCE,
-                                        onClick = { showShapePicker = !showShapePicker }
-                                    )
-                                    AnimatedIconButton(
-                                        icon = Icons.AutoMirrored.Rounded.Undo,
-                                        contentDescription = "Undo stroke",
-                                        tint = if (draft.strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f),
-                                        animStyle = IconAnimStyle.ROTATE,
-                                        modifier = Modifier.testTag("editor_draw_undo"),
-                                        onClick = {
-                                            if (draft.strokes.isNotEmpty()) {
-                                                val removed = draft.strokes.last()
-                                                redoStrokes.add(removed)
-                                                mutate { it.copy(strokes = it.strokes.dropLast(1)) }
-                                                haptics.tap()
-                                            }
+                                        if (tip == "eraser") showSizeSlider = true
+                                        if (tip == "stamp_snow") {
+                                            brushColor = Color(0xFF38BDF8)
+                                            onChristmasTrigger()
                                         }
-                                    )
-                                    AnimatedIconButton(
-                                        icon = Icons.AutoMirrored.Rounded.Redo,
-                                        contentDescription = "Redo stroke",
-                                        tint = if (redoStrokes.isNotEmpty()) SolarYellow else Color.White.copy(alpha = 0.35f),
-                                        animStyle = IconAnimStyle.ROTATE,
-                                        modifier = Modifier.testTag("editor_draw_redo"),
-                                        onClick = {
-                                            if (redoStrokes.isNotEmpty()) {
-                                                val restored = redoStrokes.removeAt(redoStrokes.lastIndex)
-                                                mutate { it.copy(strokes = it.strokes + restored) }
-                                                haptics.tap()
-                                            }
+                                    },
+                                    onToggleRuler = {
+                                        haptics.tick()
+                                        showRuler = !showRuler
+                                    },
+                                    onSelectColor = { c ->
+                                        haptics.tick()
+                                        brushColor = c
+                                    },
+                                    onOpenColorWheel = { showBrushColorWheel = true },
+                                    onUndo = {
+                                        if (draft.strokes.isNotEmpty()) {
+                                            val removed = draft.strokes.last()
+                                            redoStrokes.add(removed)
+                                            mutate { it.copy(strokes = it.strokes.dropLast(1)) }
+                                            haptics.tap()
                                         }
-                                    )
-                                }
-
-                                // Always-visible Done button so scribble/pen bar can ALWAYS be dismissed immediately
-                                IosPillButton(
-                                    text = "Done",
-                                    onClick = {
+                                    },
+                                    onRedo = {
+                                        if (redoStrokes.isNotEmpty()) {
+                                            val restored = redoStrokes.removeAt(redoStrokes.lastIndex)
+                                            mutate { it.copy(strokes = it.strokes + restored) }
+                                            haptics.tap()
+                                        }
+                                    },
+                                    onToggleBrushPanel = {
+                                        haptics.tick()
+                                        showSizeSlider = !showSizeSlider
+                                    },
+                                    onToggleShapePicker = {
+                                        haptics.tick()
+                                        showShapePicker = !showShapePicker
+                                    },
+                                    onDone = {
                                         showSizeSlider = false
                                         showShapePicker = false
                                         showRuler = false
                                         bottomMode = EditorBottomMode.TOOLS
-                                    },
-                                    containerColor = Color.White,
-                                    contentColor = Color(0xFF141416),
-                                    testTag = "editor_draw_done"
+                                    }
                                 )
                             }
                         }
