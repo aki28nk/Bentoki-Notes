@@ -49,18 +49,20 @@ import com.example.data.NoteBlock
 import com.example.data.UiState
 import com.example.firebase.configureAppCheck
 import com.example.ui.MoonshipViewModel
+import com.example.ui.components.AdminPanelSheet
 import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.LiquidGlassConfig
 import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
 import com.example.ui.components.SettingsSheet
-import com.example.ui.components.SocialMenuSheet
 import com.example.ui.components.SocialShareSheet
+import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NoteEditorScreen
+import com.example.ui.screens.SocialScreen
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.MoonshipTheme
 import com.example.ui.theme.WarmCream
@@ -234,14 +236,28 @@ private fun AuthenticatedMoonshipApp(
     val isSearchingUsers by viewModel.isSearchingUsers.collectAsStateWithLifecycle()
     val searchUserStatus by viewModel.searchUserStatus.collectAsStateWithLifecycle()
     val saveStatus by viewModel.saveStatus.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val adminsList by viewModel.adminsList.collectAsStateWithLifecycle()
+    val adminConfig by viewModel.adminConfig.collectAsStateWithLifecycle()
+    val publicUserCount by viewModel.publicUserCount.collectAsStateWithLifecycle()
+    val whatsNew by viewModel.whatsNewState.collectAsStateWithLifecycle()
+    val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateError by viewModel.updateError.collectAsStateWithLifecycle()
+    val translationResult by viewModel.translationResult.collectAsStateWithLifecycle()
+    val isTranslating by viewModel.isTranslating.collectAsStateWithLifecycle()
 
     var activeNoteId by remember { mutableStateOf<String?>(null) }
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
-    var showSocialMenuSheet by remember { mutableStateOf(false) }
+    var showSocialScreen by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showAdminPanel by remember { mutableStateOf(false) }
+    var showTranslatorSheet by remember { mutableStateOf(false) }
+    var translatorInitialText by remember { mutableStateOf("") }
+    var translatorReplaceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var snapTriggerKey by remember { mutableIntStateOf(0) }
     var snapDustColor by remember { mutableStateOf(CoralTerracotta) }
 
@@ -275,6 +291,12 @@ private fun AuthenticatedMoonshipApp(
                 onOpenExportSheet = { showExportSheet = true },
                 onOpenVoiceSheet = { showVoiceSheet = true },
                 onSummarizeWithAi = viewModel::summarizeNoteWithAi,
+                onOpenTranslator = { text, onReplace ->
+                    translatorInitialText = text
+                    translatorReplaceCallback = onReplace
+                    viewModel.clearTranslation()
+                    showTranslatorSheet = true
+                },
                 onDeleteWithSnap = { target ->
                     haptics.snapDelete()
                     snapDustColor = parseHexColor(target.colorTheme)
@@ -282,6 +304,42 @@ private fun AuthenticatedMoonshipApp(
                     activeNoteId = null
                     viewModel.softDeleteWithUndo(target)
                 }
+            )
+        } else if (showSocialScreen) {
+            SocialScreen(
+                profile = profile,
+                currentUserId = currentUserId,
+                isGuest = isGuest,
+                allNotes = allNotes.filter { !it.isTrashed() },
+                searchResults = searchUserResults,
+                searchStatus = searchUserStatus,
+                isSearching = isSearchingUsers,
+                onAuthSuccess = {
+                    showSocialScreen = false
+                    onAuthUpgraded()
+                },
+                onSaveNickname = viewModel::saveNickname,
+                onSearchNicknames = viewModel::lookupCollaborator,
+                onClearSearch = viewModel::clearCollaboratorSearch,
+                onCreateSharedNote = { target, title, colorHex, role ->
+                    viewModel.createSharedNoteWith(
+                        target = target,
+                        title = title,
+                        colorTheme = colorHex,
+                        role = role
+                    ) { newNoteId ->
+                        showSocialScreen = false
+                        activeNoteId = newNoteId
+                    }
+                },
+                onSharePersonalNote = { note, target, role ->
+                    viewModel.inviteCollaborator(note, target, role)
+                },
+                onOpenNote = { noteId ->
+                    showSocialScreen = false
+                    activeNoteId = noteId
+                },
+                onBack = { showSocialScreen = false }
             )
         } else {
             DashboardScreen(
@@ -325,7 +383,7 @@ private fun AuthenticatedMoonshipApp(
                 onResortWithAi = { viewModel.resortAllNotesWithAi(allNotes, categories) },
                 onToggleGridView = { viewModel.setGridView(!prefs.gridView) },
                 onOpenCategories = { showCategorySheet = true },
-                onOpenSocialMenu = { showSocialMenuSheet = true },
+                onOpenSocialMenu = { showSocialScreen = true },
                 onOpenSettings = { showSettingsSheet = true }
             )
         }
@@ -364,13 +422,15 @@ private fun AuthenticatedMoonshipApp(
             aiAnalysis = aiVoiceAnalysis,
             isAiBusy = isAiBusy,
             onAnalyzeWithAi = viewModel::analyzeVoiceWithAi,
-            onSaveVoiceNote = { transcript, duration, waveform, analysis ->
+            onSaveVoiceNote = { transcript, duration, waveform, analysis, audioPath, languageCode ->
                 val voiceBlock = NoteBlock(
                     type = "voice",
                     text = transcript,
                     transcript = transcript,
                     voiceDurationSec = duration,
-                    waveform = waveform
+                    waveform = waveform,
+                    audioPath = audioPath,
+                    voiceLanguage = languageCode
                 )
                 val targetNote = activeNote
                 if (targetNote != null) {
@@ -417,6 +477,12 @@ private fun AuthenticatedMoonshipApp(
             preferences = prefs,
             trashedNotes = trashedNotes,
             isGuest = isGuest,
+            updateInfo = updateInfo,
+            isCheckingUpdate = isCheckingUpdate,
+            updateError = updateError,
+            whatsNew = whatsNew,
+            isAdmin = isAdmin,
+            isPrimaryOwner = viewModel.isPrimaryOwner,
             onAuthSuccess = {
                 showSettingsSheet = false
                 onAuthUpgraded()
@@ -424,6 +490,13 @@ private fun AuthenticatedMoonshipApp(
             onSaveProfile = viewModel::updateProfile,
             onToggleDarkTheme = viewModel::setDarkTheme,
             onToggleHaptics = viewModel::setHapticsEnabled,
+            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdates,
+            onCheckForUpdates = { viewModel.checkForUpdates(silent = false) },
+            onOpenAdminPanel = {
+                showSettingsSheet = false
+                showAdminPanel = true
+            },
+            onClaimAdminCode = viewModel::claimAdminWithCode,
             onToggleGlassEnabled = viewModel::setGlassEnabled,
             onGlassTransparencyChange = viewModel::setGlassTransparency,
             onGlassBlurChange = viewModel::setGlassBlur,
@@ -447,36 +520,50 @@ private fun AuthenticatedMoonshipApp(
         )
     }
 
-    if (showSocialMenuSheet) {
-        val sharedNotes = allNotes.filter { !it.isTrashed() && it.isSharedWithOthers() }
-        SocialMenuSheet(
-            profile = profile,
-            currentUserId = currentUserId,
-            isGuest = isGuest,
-            sharedNotes = sharedNotes,
-            searchResults = searchUserResults,
-            searchStatus = searchUserStatus,
-            isSearching = isSearchingUsers,
-            onAuthSuccess = {
-                showSocialMenuSheet = false
-                onAuthUpgraded()
-            },
-            onSaveNickname = viewModel::saveNickname,
-            onSearchNicknames = viewModel::lookupCollaborator,
-            onClearSearch = viewModel::clearCollaboratorSearch,
-            onCreateSharedNote = { target, title, colorHex, role ->
-                viewModel.createSharedNoteWith(
-                    target = target,
-                    title = title,
-                    colorTheme = colorHex,
-                    role = role
-                ) { newNoteId ->
-                    showSocialMenuSheet = false
-                    activeNoteId = newNoteId
+    if (showTranslatorSheet) {
+        TranslatorSheet(
+            initialText = translatorInitialText,
+            translatedText = translationResult,
+            isTranslating = isTranslating,
+            onTranslate = viewModel::translateText,
+            onInsertBelow = if (activeNote != null) { translated ->
+                val target = activeNote
+                viewModel.saveNote(
+                    target.copy(blocks = target.blocks + NoteBlock(type = "paragraph", text = translated)),
+                    isAutoDraft = true
+                )
+                viewModel.clearTranslation()
+                showTranslatorSheet = false
+            } else null,
+            onReplaceText = translatorReplaceCallback?.let { cb ->
+                { translated ->
+                    cb(translated)
+                    viewModel.clearTranslation()
+                    showTranslatorSheet = false
                 }
             },
-            onOpenNote = { noteId -> activeNoteId = noteId },
-            onDismiss = { showSocialMenuSheet = false }
+            onDismiss = {
+                viewModel.clearTranslation()
+                showTranslatorSheet = false
+            }
+        )
+    }
+
+    if (showAdminPanel && (isAdmin || viewModel.isPrimaryOwner)) {
+        AdminPanelSheet(
+            isPrimaryOwner = viewModel.isPrimaryOwner,
+            currentUserId = currentUserId,
+            adminConfig = adminConfig,
+            admins = adminsList,
+            allNotes = allNotes,
+            publicUserCount = publicUserCount,
+            whatsNew = whatsNew,
+            onRefresh = viewModel::refreshAdminPanel,
+            onSetOrRotateCode = viewModel::setOrRotateAdminCode,
+            onDisableCode = viewModel::disableAdminCode,
+            onRevokeAdmin = viewModel::revokeAdminMember,
+            onPublishWhatsNew = viewModel::publishWhatsNew,
+            onDismiss = { showAdminPanel = false }
         )
     }
 

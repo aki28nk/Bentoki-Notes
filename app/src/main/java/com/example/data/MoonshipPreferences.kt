@@ -24,7 +24,8 @@ data class AppPreferences(
     val glassTransparency: Float = 0.55f,
     val glassBlur: Float = 14f,
     val glassBorderGlow: Float = 0.65f,
-    val glassColorMode: String = "white"
+    val glassColorMode: String = "white",
+    val autoCheckUpdates: Boolean = true
 )
 
 class MoonshipPreferences(private val context: Context) {
@@ -41,6 +42,7 @@ class MoonshipPreferences(private val context: Context) {
         val GLASS_BLUR = floatPreferencesKey("glass_blur")
         val GLASS_BORDER_GLOW = floatPreferencesKey("glass_border_glow")
         val GLASS_COLOR_MODE = stringPreferencesKey("glass_color_mode_v2")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.moonshipDataStore.data.map { prefs ->
@@ -56,7 +58,8 @@ class MoonshipPreferences(private val context: Context) {
             glassTransparency = prefs[Keys.GLASS_TRANSPARENCY] ?: 0.55f,
             glassBlur = prefs[Keys.GLASS_BLUR] ?: 14f,
             glassBorderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: 0.65f,
-            glassColorMode = prefs[Keys.GLASS_COLOR_MODE] ?: "white"
+            glassColorMode = prefs[Keys.GLASS_COLOR_MODE] ?: "white",
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
         )
     }
 
@@ -113,6 +116,10 @@ class MoonshipPreferences(private val context: Context) {
     suspend fun setGlassColorMode(mode: String) {
         val safe = if (mode in setOf("grey", "white", "black")) mode else "white"
         context.moonshipDataStore.edit { it[Keys.GLASS_COLOR_MODE] = safe }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.moonshipDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
     }
 
     suspend fun resetGlassSettings() {

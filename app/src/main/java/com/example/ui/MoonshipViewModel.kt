@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiRepository
 import com.example.ai.VoiceAiAnalysis
+import com.example.data.AdminConfig
+import com.example.data.AdminMember
 import com.example.data.AppPreferences
 import com.example.data.ChecklistItem
 import com.example.data.GuestWorkspaceSeed
@@ -16,6 +18,9 @@ import com.example.data.NoteDocument
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.UsernameEntry
+import com.example.data.WhatsNewAnnouncement
+import com.example.util.AppUpdateChecker
+import com.example.util.AppUpdateInfo
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -140,11 +145,65 @@ class MoonshipViewModel(
     private val _saveStatus = MutableStateFlow(if (isGuest) "Guest (Local)" else "Synced")
     val saveStatus: StateFlow<String> = _saveStatus.asStateFlow()
 
+    val isPrimaryOwner: Boolean = !isGuest && (repository?.isCurrentUserPrimaryOwner() == true)
+
+    val isAdmin: StateFlow<Boolean> = if (isGuest || repository == null) {
+        MutableStateFlow(false).asStateFlow()
+    } else {
+        repository.observeIsAdmin(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), isPrimaryOwner)
+    }
+
+    val adminsList: StateFlow<List<AdminMember>> = if (isGuest || repository == null) {
+        MutableStateFlow(emptyList<AdminMember>()).asStateFlow()
+    } else {
+        repository.observeAdmins()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
+
+    val whatsNewState: StateFlow<WhatsNewAnnouncement?> = if (isGuest || repository == null) {
+        MutableStateFlow<WhatsNewAnnouncement?>(null).asStateFlow()
+    } else {
+        repository.observeWhatsNew()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }
+
+    private val _adminConfig = MutableStateFlow<AdminConfig?>(null)
+    val adminConfig: StateFlow<AdminConfig?> = _adminConfig.asStateFlow()
+
+    private val _publicUserCount = MutableStateFlow(0)
+    val publicUserCount: StateFlow<Int> = _publicUserCount.asStateFlow()
+
+    private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    val updateInfo: StateFlow<AppUpdateInfo?> = _updateInfo.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _updateError = MutableStateFlow<String?>(null)
+    val updateError: StateFlow<String?> = _updateError.asStateFlow()
+
+    private val _translationResult = MutableStateFlow<String?>(null)
+    val translationResult: StateFlow<String?> = _translationResult.asStateFlow()
+
+    private val _isTranslating = MutableStateFlow(false)
+    val isTranslating: StateFlow<Boolean> = _isTranslating.asStateFlow()
+
+    private var didAutoCheckUpdate = false
+
     init {
         if (!isGuest && repository != null) {
             viewModelScope.launch {
                 repository.ensureUserProfileInitialized(currentUserId)
                     .onFailure { _bannerMessage.value = "Cloud sync warning: ${it.localizedMessage}" }
+            }
+        }
+        viewModelScope.launch {
+            preferences.preferencesFlow.collect { pref ->
+                if (!didAutoCheckUpdate && pref.autoCheckUpdates) {
+                    didAutoCheckUpdate = true
+                    checkForUpdates(silent = true)
+                }
             }
         }
     }
@@ -185,8 +244,30 @@ class MoonshipViewModel(
     fun setGlassBlur(value: Float) = viewModelScope.launch { preferences.setGlassBlur(value) }
     fun setGlassBorderGlow(value: Float) = viewModelScope.launch { preferences.setGlassBorderGlow(value) }
     fun setGlassColorMode(mode: String) = viewModelScope.launch { preferences.setGlassColorMode(mode) }
+    fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
     fun resetGlassSettings() = viewModelScope.launch { preferences.resetGlassSettings() }
     fun markIntroSeen() = viewModelScope.launch { preferences.setIntroSeen(true) }
+
+    fun checkForUpdates(silent: Boolean = false) = viewModelScope.launch {
+        if (_isCheckingUpdate.value) return@launch
+        _isCheckingUpdate.value = true
+        _updateError.value = null
+        AppUpdateChecker.checkLatestRelease()
+            .onSuccess { info ->
+                _updateInfo.value = info
+                if (info.hasUpdate) {
+                    _bannerMessage.value = "Update available: v${info.latestVersion}"
+                } else if (!silent) {
+                    _bannerMessage.value = "You're on the latest version (v${info.currentVersion})"
+                }
+            }
+            .onFailure { err ->
+                if (!silent) {
+                    _updateError.value = err.localizedMessage ?: "Unable to check for updates"
+                }
+            }
+        _isCheckingUpdate.value = false
+    }
 
     fun createNoteAndOpen(
         title: String = "",
@@ -310,6 +391,22 @@ class MoonshipViewModel(
     fun toggleChecklistItem(note: NoteDocument, itemId: String) = viewModelScope.launch {
         val updated = note.checklistItems.map { item ->
             if (item.id == itemId) item.copy(done = !item.done) else item
+        }
+        if (isGuest || repository == null) {
+            guestNotesFlow.update { list ->
+                list.map { if (it.id == note.id) it.copy(checklistItems = updated, updatedAt = Timestamp.now()) else it }
+            }
+            return@launch
+        }
+        repository.updateChecklist(note.id, updated)
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun renameChecklistItem(note: NoteDocument, itemId: String, newText: String) = viewModelScope.launch {
+        val clean = newText.trim()
+        if (clean.isEmpty()) return@launch
+        val updated = note.checklistItems.map { item ->
+            if (item.id == itemId) item.copy(text = clean) else item
         }
         if (isGuest || repository == null) {
             guestNotesFlow.update { list ->
@@ -658,5 +755,95 @@ class MoonshipViewModel(
                 .onFailure { _bannerMessage.value = "Voice AI failed: ${it.localizedMessage}" }
             _isAiBusy.value = false
         }
+    }
+
+    fun translateText(text: String, targetLanguageName: String) {
+        if (_isTranslating.value || text.isBlank()) return
+        viewModelScope.launch {
+            _isTranslating.value = true
+            _translationResult.value = null
+            aiRepository.translateText(text, targetLanguageName)
+                .onSuccess { translated -> _translationResult.value = translated }
+                .onFailure { err -> _bannerMessage.value = "Translate failed: ${err.localizedMessage}" }
+            _isTranslating.value = false
+        }
+    }
+
+    fun clearTranslation() {
+        _translationResult.value = null
+    }
+
+    // --- Admin Actions ---
+
+    fun refreshAdminPanel() = viewModelScope.launch {
+        if (isGuest || repository == null) return@launch
+        repository.getAdminConfigHint().onSuccess { _adminConfig.value = it }
+        repository.fetchPublicUserCount().onSuccess { _publicUserCount.value = it }
+    }
+
+    fun claimAdminWithCode(rawCode: String, onResult: (Boolean, String) -> Unit) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            onResult(false, "Sign in with Google to use admin codes.")
+            return@launch
+        }
+        repository.claimAdminWithCode(rawCode, profileState.value)
+            .onSuccess {
+                _bannerMessage.value = "Admin rights unlocked"
+                refreshAdminPanel()
+                onResult(true, "Admin rights unlocked!")
+            }
+            .onFailure { err ->
+                onResult(false, err.localizedMessage ?: "Invalid admin secret code.")
+            }
+    }
+
+    fun setOrRotateAdminCode(newRawCode: String, onResult: (Boolean, String) -> Unit) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            onResult(false, "Sign in with Google first.")
+            return@launch
+        }
+        repository.setOrRotateAdminCode(newRawCode)
+            .onSuccess {
+                refreshAdminPanel()
+                _bannerMessage.value = "Admin secret code updated"
+                onResult(true, "Secret code saved. Share it only with trusted admins.")
+            }
+            .onFailure { err ->
+                onResult(false, err.localizedMessage ?: "Could not save secret code.")
+            }
+    }
+
+    fun disableAdminCode(onResult: (Boolean, String) -> Unit) = viewModelScope.launch {
+        if (isGuest || repository == null) return@launch
+        repository.disableAdminCode()
+            .onSuccess {
+                refreshAdminPanel()
+                onResult(true, "Secret code disabled.")
+            }
+            .onFailure { err ->
+                onResult(false, err.localizedMessage ?: "Failed to disable code.")
+            }
+    }
+
+    fun revokeAdminMember(targetUid: String) = viewModelScope.launch {
+        if (isGuest || repository == null) return@launch
+        repository.revokeAdmin(targetUid)
+            .onSuccess { _bannerMessage.value = "Admin access revoked" }
+            .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun publishWhatsNew(version: String, title: String, message: String, onResult: (Boolean, String) -> Unit) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            onResult(false, "Sign in with Google first.")
+            return@launch
+        }
+        repository.publishWhatsNew(version, title, message)
+            .onSuccess {
+                _bannerMessage.value = "What's New published"
+                onResult(true, "Published to all users!")
+            }
+            .onFailure { err ->
+                onResult(false, err.localizedMessage ?: "Failed to publish announcement.")
+            }
     }
 }

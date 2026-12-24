@@ -16,6 +16,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isPrimaryOwner() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'spectralfoodsaversidp@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryOwner() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -42,6 +53,10 @@ service cloud.firestore {
 
     function isValidNoteType(val) {
       return val in ['text', 'checklist', 'image', 'collection', 'voice'];
+    }
+
+    function isValidPaperStyle(data) {
+      return !('paperStyle' in data) || data.paperStyle == null || data.paperStyle in ['default', 'a4_unruled', 'a4_ruled'];
     }
 
     function isValidUserProfile(data) {
@@ -93,6 +108,7 @@ service cloud.firestore {
              isOptionalString(data, 'categoryId', 128) &&
              isBoundedString(data.title, 0, 200) &&
              isValidNoteType(data.noteType) &&
+             isValidPaperStyle(data) &&
              isBoundedString(data.colorTheme, 4, 16) &&
              isOptionalString(data, 'emojiBadge', 16) &&
              isOptionalString(data, 'coverImageRef', 1024) &&
@@ -199,7 +215,7 @@ service cloud.firestore {
                        incoming().keys().hasAll(['ownerId', 'memberUids', 'editorUids', 'title', 'noteType', 'colorTheme', 'favorite', 'important', 'pinned', 'slidePagesEnabled', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
                          'ownerId', 'memberUids', 'editorUids', 'viewerUids', 'collaboratorProfiles',
-                         'parentCollectionId', 'categoryId', 'title', 'noteType', 'colorTheme',
+                         'parentCollectionId', 'categoryId', 'title', 'noteType', 'paperStyle', 'colorTheme',
                          'emojiBadge', 'coverImageRef', 'aiSummary', 'aiConfidence',
                          'favorite', 'important', 'pinned', 'slidePagesEnabled', 'pageCount',
                          'blocks', 'checklistItems', 'strokes', 'shapes', 'shareToken',
@@ -217,7 +233,7 @@ service cloud.firestore {
                          (existing().ownerId == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'memberUids', 'editorUids', 'viewerUids', 'collaboratorProfiles',
-                            'parentCollectionId', 'categoryId', 'title', 'noteType', 'colorTheme',
+                            'parentCollectionId', 'categoryId', 'title', 'noteType', 'paperStyle', 'colorTheme',
                             'emojiBadge', 'coverImageRef', 'aiSummary', 'aiConfidence',
                             'favorite', 'important', 'pinned', 'slidePagesEnabled', 'pageCount',
                             'blocks', 'checklistItems', 'strokes', 'shapes', 'shareToken',
@@ -227,7 +243,7 @@ service cloud.firestore {
                          // Collaborator editor update (cannot modify ownership, ACL lists, or delete)
                          ((request.auth.uid in existing().editorUids) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'title', 'colorTheme', 'emojiBadge', 'coverImageRef',
+                            'title', 'paperStyle', 'colorTheme', 'emojiBadge', 'coverImageRef',
                             'aiSummary', 'aiConfidence', 'slidePagesEnabled', 'pageCount',
                             'blocks', 'checklistItems', 'strokes', 'shapes', 'updatedAt'
                           ]))
@@ -252,6 +268,71 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(token) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- 5. Admin Config (hashed secret code — readable/writable ONLY by admins) ---
+    match /admin_config/{configId} {
+      allow get: if isAdmin() && configId == 'settings';
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+                               configId == 'settings' &&
+                               incoming().keys().hasAll(['codeHash', 'updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['codeHash', 'codeHint', 'active', 'updatedBy', 'updatedAt']) &&
+                               isBoundedString(incoming().codeHash, 64, 64) &&
+                               incoming().updatedBy == request.auth.uid &&
+                               isOptionalString(incoming(), 'codeHint', 16) &&
+                               (!('active' in incoming()) || incoming().active is bool) &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if isPrimaryOwner() && configId == 'settings';
+    }
+
+    // --- 6. Admin Members (self-claim verified strictly by matching SHA-256 codeHash!) ---
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(adminUid) &&
+                       incoming().userId == adminUid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'username', 'role', 'grantedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'role', 'grantedBy', 'claimHash', 'createdAt']) &&
+                       isBoundedString(incoming().displayName, 1, 80) &&
+                       isBoundedString(incoming().username, 0, 40) &&
+                       incoming().role in ['owner', 'admin'] &&
+                       isBoundedString(incoming().grantedBy, 1, 64) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       (
+                         isPrimaryOwner()
+                         || isAdmin()
+                         || (
+                           request.auth.uid == adminUid &&
+                           incoming().role == 'admin' &&
+                           incoming().grantedBy == 'secret_code' &&
+                           isBoundedString(incoming().claimHash, 64, 64) &&
+                           exists(/databases/$(database)/documents/admin_config/settings) &&
+                           get(/databases/$(database)/documents/admin_config/settings).data.active == true &&
+                           incoming().claimHash == get(/databases/$(database)/documents/admin_config/settings).data.codeHash
+                         )
+                       );
+
+      allow update: if isPrimaryOwner() && isValidId(adminUid);
+      allow delete: if isValidId(adminUid) && (isPrimaryOwner() || (isAdmin() && adminUid != request.auth.uid));
+    }
+
+    // --- 7. Live What's New Announcement (readable by signed-in users, writable by admins) ---
+    match /app_config/{docId} {
+      allow get: if isSignedIn() && docId == 'whats_new';
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+                               docId == 'whats_new' &&
+                               incoming().keys().hasAll(['version', 'title', 'message', 'updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['version', 'title', 'message', 'updatedBy', 'updatedAt']) &&
+                               isBoundedString(incoming().version, 1, 40) &&
+                               isBoundedString(incoming().title, 1, 100) &&
+                               isBoundedString(incoming().message, 1, 1200) &&
+                               incoming().updatedBy == request.auth.uid &&
+                               isValidTimestamp(incoming().updatedAt);
+      allow delete: if isPrimaryOwner() && docId == 'whats_new';
     }
   }
 }

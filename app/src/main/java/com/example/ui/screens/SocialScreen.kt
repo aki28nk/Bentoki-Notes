@@ -1,0 +1,759 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.PersonSearch
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.example.auth.GoogleSignInButton
+import com.example.data.CollaboratorSummary
+import com.example.data.NoteDocument
+import com.example.data.UserProfile
+import com.example.data.UsernameEntry
+import com.example.ui.components.AvatarCircle
+import com.example.ui.components.CircleIconActionButton
+import com.example.ui.components.IconAnimStyle
+import com.example.ui.components.IosPillButton
+import com.example.ui.theme.CoralTerracotta
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.SageGreen
+import com.example.ui.theme.SkyBlue
+import com.example.ui.theme.SolarYellow
+import com.example.ui.theme.WarmCream
+import com.example.ui.theme.contrastingInk
+import com.example.ui.theme.contrastingMutedInk
+import com.example.ui.theme.parseHexColor
+import com.example.util.LocalHaptics
+
+private val socialNoteColors = listOf("#F5EED8", "#E67550", "#F8D856", "#B8E068", "#9EC5E5")
+
+@Composable
+fun SocialScreen(
+    profile: UserProfile?,
+    currentUserId: String,
+    isGuest: Boolean,
+    allNotes: List<NoteDocument>,
+    searchResults: List<UsernameEntry>,
+    searchStatus: String?,
+    isSearching: Boolean,
+    onAuthSuccess: () -> Unit,
+    onSaveNickname: (String, (Boolean, String?) -> Unit) -> Unit,
+    onSearchNicknames: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onCreateSharedNote: (target: UsernameEntry, title: String, colorHex: String, role: String) -> Unit,
+    onSharePersonalNote: (note: NoteDocument, target: UsernameEntry, role: String) -> Unit,
+    onOpenNote: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val haptics = LocalHaptics.current
+
+    BackHandler {
+        onClearSearch()
+        onBack()
+    }
+
+    var nicknameDraft by remember(profile?.username) { mutableStateOf(profile?.username ?: "") }
+    var nicknameFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var isSavingNickname by remember { mutableStateOf(false) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedTarget by remember { mutableStateOf<UsernameEntry?>(null) }
+    var selectedRole by remember { mutableStateOf("editor") }
+    var newSharedTitle by remember { mutableStateOf("") }
+    var selectedColor by remember { mutableStateOf("#F5EED8") }
+    var selectedPersonalNoteId by remember { mutableStateOf<String?>(null) }
+    var guestAuthError by remember { mutableStateOf<String?>(null) }
+
+    val activeNotes = allNotes.filter { !it.isTrashed() && it.noteType != "collection" }
+    val sharedNotes = activeNotes.filter { it.isSharedWithOthers() }
+    val personalNotes = activeNotes.filter { !it.isSharedWithOthers() && it.ownerId == currentUserId }
+
+    val knownCollaborators = remember(sharedNotes, currentUserId) {
+        val map = linkedMapOf<String, CollaboratorSummary>()
+        sharedNotes.forEach { n ->
+            n.collaboratorProfiles.forEach { p ->
+                if (p.uid.isNotBlank() && p.uid != currentUserId) {
+                    map.putIfAbsent(p.uid, p)
+                }
+            }
+        }
+        map.values.toList()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianCanvas)
+    ) {
+        // Dotted obsidian grid matching Home screen
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val spacing = 24.dp.toPx()
+            val radius = 1.25.dp.toPx()
+            var y = spacing * 0.5f
+            while (y < size.height) {
+                var x = spacing * 0.5f
+                while (x < size.width) {
+                    drawCircle(color = Color.White.copy(alpha = 0.06f), radius = radius, center = Offset(x, y))
+                    x += spacing
+                }
+                y += spacing
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Pinned Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircleIconActionButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to Notes",
+                    onClick = {
+                        onClearSearch()
+                        onBack()
+                    },
+                    containerColor = Color(0xFF1F1F26),
+                    iconColor = Color.White,
+                    borderColor = Color(0x28FFFFFF),
+                    visualSize = 42.dp,
+                    iconSize = 20.dp,
+                    iconAnimStyle = IconAnimStyle.BOUNCE,
+                    testTag = "social_page_back_button"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Social",
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Share personal notes & collaborate live",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9E9EA8)
+                    )
+                }
+                Surface(shape = CircleShape, color = SolarYellow.copy(alpha = 0.16f)) {
+                    Text(
+                        text = "${sharedNotes.size} Shared",
+                        color = SolarYellow,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (isGuest) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = SolarYellow.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Sign in to unlock Social", style = MaterialTheme.typography.titleMedium, color = SolarYellow)
+                            Text(
+                                "Save your @nickname, share any personal note with friends, and sync live edits across devices.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = WarmCream.copy(alpha = 0.88f)
+                            )
+                            if (guestAuthError != null) {
+                                Text(guestAuthError!!, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
+                            }
+                            GoogleSignInButton(
+                                onAuthSuccess = {
+                                    guestAuthError = null
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { guestAuthError = it }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
+                    return@Column
+                }
+
+                // 1. Your @nickname card
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF1A1A21),
+                    border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AvatarCircle(
+                                photoRef = profile?.photoUrl,
+                                displayName = profile?.displayName ?: "You",
+                                size = 44.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Your Public Handle", style = MaterialTheme.typography.labelSmall, color = SolarYellow)
+                                Text(
+                                    "@${profile?.username?.ifBlank { "set_nickname" } ?: "set_nickname"}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = nicknameDraft,
+                                onValueChange = { raw ->
+                                    nicknameDraft = raw.lowercase().replace(" ", "_").take(36)
+                                    nicknameFeedback = null
+                                },
+                                label = { Text("Nickname") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = SolarYellow, modifier = Modifier.size(18.dp))
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = SolarYellow,
+                                    unfocusedBorderColor = Color(0xFF34343D)
+                                )
+                            )
+                            IosPillButton(
+                                text = if (isSavingNickname) "…" else "Save",
+                                enabled = !isSavingNickname && nicknameDraft.trim().length >= 2,
+                                onClick = {
+                                    isSavingNickname = true
+                                    onSaveNickname(nicknameDraft) { ok, msg ->
+                                        isSavingNickname = false
+                                        if (msg != null) nicknameFeedback = ok to msg
+                                    }
+                                },
+                                containerColor = WarmCream,
+                                contentColor = Color(0xFF141416)
+                            )
+                        }
+                        if (nicknameFeedback != null) {
+                            Text(
+                                text = nicknameFeedback!!.second,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (nicknameFeedback!!.first) SageGreen else CoralTerracotta
+                            )
+                        }
+                    }
+                }
+
+                // 2. Find People by @nickname
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF1A1A21),
+                    border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.PersonSearch, contentDescription = null, tint = SkyBlue)
+                            Text("Find Friends", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search @nickname…") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("social_page_search_input"),
+                                shape = CircleShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = SkyBlue,
+                                    unfocusedBorderColor = Color(0xFF34343D)
+                                )
+                            )
+                            Button(
+                                onClick = {
+                                    haptics.tap()
+                                    onSearchNicknames(searchQuery)
+                                },
+                                enabled = searchQuery.isNotBlank() && !isSearching,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = SkyBlue, contentColor = Color(0xFF141416))
+                            ) {
+                                if (isSearching) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF141416))
+                                } else {
+                                    Text("Find", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        if (!searchStatus.isNullOrBlank()) {
+                            Text(searchStatus, style = MaterialTheme.typography.labelSmall, color = Color(0xFF9C9CA8))
+                        }
+
+                        // Known friends shortcuts
+                        if (knownCollaborators.isNotEmpty() && searchResults.isEmpty()) {
+                            Text("Recent Connections", style = MaterialTheme.typography.labelSmall, color = SolarYellow)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                knownCollaborators.forEach { col ->
+                                    val entry = UsernameEntry(
+                                        id = col.username,
+                                        userId = col.uid,
+                                        displayName = col.displayName,
+                                        username = col.username,
+                                        photoUrl = col.photoUrl
+                                    )
+                                    val isSel = selectedTarget?.userId == col.uid
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSel) SolarYellow.copy(alpha = 0.22f) else Color(0xFF25252D),
+                                        border = BorderStroke(1.dp, if (isSel) SolarYellow else Color(0x28FFFFFF)),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptics.tick()
+                                                selectedTarget = entry
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            AvatarCircle(photoRef = col.photoUrl, displayName = col.displayName, size = 24.dp, borderWidth = 1.dp)
+                                            Text("@${col.username.ifBlank { col.displayName }}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        searchResults.forEach { user ->
+                            val isSel = selectedTarget?.userId == user.userId
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSel) SolarYellow.copy(alpha = 0.16f) else Color(0xFF23232B),
+                                border = BorderStroke(1.dp, if (isSel) SolarYellow else Color(0x22FFFFFF)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptics.tick()
+                                        selectedTarget = user
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AvatarCircle(photoRef = user.photoUrl, displayName = user.displayName, size = 38.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(user.displayName, color = Color.White, style = MaterialTheme.typography.titleSmall)
+                                        Text("@${user.username}", color = SkyBlue, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (isSel) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = SolarYellow)
+                                    } else {
+                                        Text("Select", color = WarmCream, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Action panel once a friend is selected: Share Personal Note OR Create New Shared Note
+                        AnimatedVisibility(visible = selectedTarget != null) {
+                            val target = selectedTarget
+                            if (target != null) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf("editor" to "Can Edit", "viewer" to "Can View").forEach { (rKey, rLabel) ->
+                                            FilterChip(
+                                                selected = selectedRole == rKey,
+                                                onClick = { selectedRole = rKey },
+                                                label = { Text(rLabel) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = SolarYellow,
+                                                    selectedLabelColor = Color(0xFF141416)
+                                                )
+                                            )
+                                        }
+                                    }
+
+                                    // Share an existing PERSONAL note!
+                                    if (personalNotes.isNotEmpty()) {
+                                        Text(
+                                            "Share a Personal Note with @${target.username}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SageGreen
+                                        )
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            personalNotes.take(15).forEach { pNote ->
+                                                val chosen = selectedPersonalNoteId == pNote.id
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = if (chosen) SageGreen else parseHexColor(pNote.colorTheme).copy(alpha = 0.9f),
+                                                    border = BorderStroke(
+                                                        if (chosen) 2.dp else 1.dp,
+                                                        if (chosen) Color.White else Color.Transparent
+                                                    ),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable {
+                                                            haptics.tick()
+                                                            selectedPersonalNoteId = if (chosen) null else pNote.id
+                                                        }
+                                                ) {
+                                                    Text(
+                                                        text = pNote.title.ifBlank { "Untitled" },
+                                                        color = if (chosen) Color(0xFF141416) else parseHexColor(pNote.colorTheme).contrastingInk(),
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val noteToShare = personalNotes.firstOrNull { it.id == selectedPersonalNoteId }
+                                        if (noteToShare != null) {
+                                            Button(
+                                                onClick = {
+                                                    haptics.success()
+                                                    onSharePersonalNote(noteToShare, target, selectedRole)
+                                                    selectedPersonalNoteId = null
+                                                },
+                                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(containerColor = SageGreen, contentColor = Color(0xFF141416))
+                                            ) {
+                                                Icon(Icons.Rounded.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Share '${noteToShare.title.ifBlank { "Note" }}' with @${target.username}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+
+                                    // Or create a brand-new shared note
+                                    OutlinedTextField(
+                                        value = newSharedTitle,
+                                        onValueChange = { newSharedTitle = it },
+                                        label = { Text("Or new shared note title") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        socialNoteColors.forEach { hex ->
+                                            val sel = selectedColor == hex
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(parseHexColor(hex))
+                                                    .border(if (sel) 2.5.dp else 1.dp, if (sel) Color.White else Color.Transparent, CircleShape)
+                                                    .clickable { selectedColor = hex }
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            haptics.success()
+                                            onCreateSharedNote(
+                                                target,
+                                                newSharedTitle.ifBlank { "Shared with @${target.username}" },
+                                                selectedColor,
+                                                selectedRole
+                                            )
+                                            newSharedTitle = ""
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = WarmCream, contentColor = Color(0xFF141416))
+                                    ) {
+                                        Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Create Shared Note", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Shared Notes Feed with overlapping "Shared to" avatars (matches reference image!)
+                Text(
+                    text = "Shared Notes (${sharedNotes.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = WarmCream
+                )
+                if (sharedNotes.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF191920),
+                        border = BorderStroke(1.dp, Color(0x22FFFFFF)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("No shared notes yet", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text(
+                                "Search a friend above to share a personal note or start a new one together.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9C9CA8)
+                            )
+                        }
+                    }
+                } else {
+                    sharedNotes.forEach { note ->
+                        val bg = parseHexColor(note.colorTheme)
+                        val ink = bg.contrastingInk()
+                        val muted = bg.contrastingMutedInk()
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = bg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(26.dp))
+                                .clickable {
+                                    haptics.tap()
+                                    onOpenNote(note.id)
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = note.title.ifBlank { "Untitled Shared Note" },
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${note.memberUids.size} members • Live sync",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = muted
+                                        )
+                                    }
+                                }
+                                SharedToAvatarStrip(
+                                    note = note,
+                                    ink = ink,
+                                    ringColor = bg,
+                                    onShareClick = { onOpenNote(note.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(28.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Matches the user's attached "Shared to" reference image:
+ * "Shared to" label + overlapping circular collaborator photo avatars + overlapping circular share button.
+ */
+@Composable
+fun SharedToAvatarStrip(
+    note: NoteDocument,
+    ink: Color,
+    ringColor: Color,
+    onShareClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val profiles = note.collaboratorProfiles
+    val displayProfiles = if (profiles.isNotEmpty()) profiles.take(3) else emptyList()
+    val fallbackCount = if (displayProfiles.isEmpty()) note.memberUids.size.coerceAtLeast(1) else 0
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Shared to",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            color = ink.copy(alpha = 0.85f)
+        )
+        Box(modifier = Modifier.height(38.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (displayProfiles.isNotEmpty()) {
+                    displayProfiles.forEachIndexed { idx, col ->
+                        AvatarCircle(
+                            photoRef = col.photoUrl,
+                            displayName = col.displayName.ifBlank { col.username.ifBlank { "M" } },
+                            size = 36.dp,
+                            borderColor = ringColor,
+                            borderWidth = 2.dp,
+                            modifier = Modifier
+                                .offset(x = (-idx * 10).dp)
+                                .zIndex((10 - idx).toFloat())
+                        )
+                    }
+                } else {
+                    repeat(fallbackCount.coerceAtMost(2)) { idx ->
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF008B9F),
+                            border = BorderStroke(2.dp, ringColor),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .offset(x = (-idx * 10).dp)
+                                .zIndex((10 - idx).toFloat())
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (idx == 0) "M" else "+${(note.memberUids.size - 1).coerceAtLeast(1)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+                val shareIdx = if (displayProfiles.isNotEmpty()) displayProfiles.size else fallbackCount.coerceAtMost(2)
+                Surface(
+                    shape = CircleShape,
+                    color = ink.copy(alpha = 0.2f),
+                    border = BorderStroke(2.dp, ringColor),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(36.dp)
+                        .offset(x = (-shareIdx * 10).dp)
+                        .zIndex(1f)
+                        .clip(CircleShape)
+                        .clickable { onShareClick() }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.IosShare,
+                            contentDescription = "Manage sharing",
+                            tint = ink,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

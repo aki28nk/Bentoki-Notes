@@ -1,0 +1,248 @@
+package com.example.util
+
+import android.content.Context
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.PlaybackParams
+import android.os.Build
+import android.speech.tts.TextToSpeech
+import android.util.Log
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Manages real local audio recording (.m4a AAC) and playback for voice notes,
+ * with a clean TextToSpeech fallback when a voice note only has a transcript
+ * (e.g. synced from another device without the local audio file).
+ */
+class VoiceAudioRecorder(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var activeFile: File? = null
+
+    fun startRecording(): String? {
+        stopRecording()
+        return try {
+            val dir = File(context.filesDir, "voice_notes").apply { mkdirs() }
+            val file = File(dir, "voice_${UUID.randomUUID().toString().take(12)}.m4a")
+            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(96_000)
+            r.setAudioSamplingRate(44_100)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r
+            activeFile = file
+            file.absolutePath
+        } catch (e: Exception) {
+            Log.w("VoiceAudioRecorder", "Local audio capture unavailable (likely SpeechRecognizer holds mic): ${e.message}")
+            activeFile?.delete()
+            activeFile = null
+            recorder = null
+            null
+        }
+    }
+
+    fun stopRecording(): String? {
+        val file = activeFile
+        val r = recorder
+        recorder = null
+        activeFile = null
+        if (r != null) {
+            try {
+                r.stop()
+            } catch (e: Exception) {
+                Log.w("VoiceAudioRecorder", "Stop ignored: ${e.message}")
+                file?.delete()
+                return null
+            } finally {
+                try {
+                    r.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return file?.takeIf { it.exists() && it.length() > 256L }?.absolutePath
+    }
+
+    fun cancel() {
+        val path = stopRecording()
+        if (path != null) {
+            File(path).delete()
+        }
+    }
+}
+
+class VoiceNotePlayer(
+    private val context: Context,
+    private val onFinished: () -> Unit = {}
+) {
+    private var mediaPlayer: MediaPlayer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var usingTts = false
+
+    fun hasRealAudio(audioPath: String): Boolean =
+        audioPath.isNotBlank() && File(audioPath).let { it.exists() && it.length() > 256L }
+
+    fun durationMs(audioPath: String): Int =
+        if (mediaPlayer != null && !usingTts) {
+            try {
+                mediaPlayer?.duration ?: 0
+            } catch (_: Exception) {
+                0
+            }
+        } else 0
+
+    fun currentPositionMs(): Int =
+        if (mediaPlayer != null && !usingTts) {
+            try {
+                mediaPlayer?.currentPosition ?: 0
+            } catch (_: Exception) {
+                0
+            }
+        } else 0
+
+    fun isPlaying(): Boolean =
+        try {
+            if (usingTts) tts?.isSpeaking == true else mediaPlayer?.isPlaying == true
+        } catch (_: Exception) {
+            false
+        }
+
+    fun play(
+        audioPath: String,
+        transcriptFallback: String,
+        languageTag: String = "en-US",
+        speed: Float = 1.0f
+    ): Boolean {
+        stop()
+        if (hasRealAudio(audioPath)) {
+            return try {
+                usingTts = false
+                val mp = MediaPlayer().apply {
+                    setDataSource(audioPath)
+                    prepare()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speed != 1.0f) {
+                        playbackParams = PlaybackParams().setSpeed(speed.coerceIn(0.5f, 2.5f))
+                    }
+                    setOnCompletionListener {
+                        onFinished()
+                    }
+                    start()
+                }
+                mediaPlayer = mp
+                true
+            } catch (e: Exception) {
+                Log.w("VoiceNotePlayer", "MediaPlayer failed, trying TTS fallback: ${e.message}")
+                playTtsFallback(transcriptFallback, languageTag, speed)
+            }
+        }
+        return playTtsFallback(transcriptFallback, languageTag, speed)
+    }
+
+    private fun playTtsFallback(text: String, languageTag: String, speed: Float): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        usingTts = true
+        val startSpeak = {
+            val locale = Locale.forLanguageTag(languageTag.ifBlank { "en-US" })
+            tts?.language = locale
+            tts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    onFinished()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    onFinished()
+                }
+            })
+            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "bentoki_voice_${System.currentTimeMillis()}")
+        }
+        if (tts == null) {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    startSpeak()
+                } else {
+                    onFinished()
+                }
+            }
+        } else if (ttsReady) {
+            startSpeak()
+        }
+        return true
+    }
+
+    fun seekTo(ms: Int) {
+        if (!usingTts) {
+            try {
+                mediaPlayer?.seekTo(ms.coerceAtLeast(0))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        if (usingTts) {
+            tts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                mediaPlayer?.let { mp ->
+                    if (mp.isPlaying) {
+                        mp.playbackParams = PlaybackParams().setSpeed(speed.coerceIn(0.5f, 2.5f))
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pause() {
+        try {
+            if (usingTts) {
+                tts?.stop()
+            } else {
+                mediaPlayer?.takeIf { it.isPlaying }?.pause()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun stop() {
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun release() {
+        stop()
+        try {
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
+        ttsReady = false
+    }
+}

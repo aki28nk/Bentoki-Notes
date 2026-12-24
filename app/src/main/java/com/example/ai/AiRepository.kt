@@ -279,4 +279,32 @@ class AiRepository {
         Log.e(TAG, "Voice AI failed", e)
         Result.failure(e)
     }
+
+    suspend fun translateText(text: String, targetLanguageName: String): Result<String> = try {
+        val clean = text.trim()
+        require(clean.isNotEmpty()) { "Nothing to translate." }
+        val prompt = """
+            Translate the following text accurately and naturally into $targetLanguageName.
+            Preserve line breaks, bullet points, and tone. Return ONLY the translated text without quotes or commentary.
+            Text:
+            ${clean.take(6000)}
+        """.trimIndent()
+        val output = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                chunk.text?.let { sb.append(it) }
+            }
+            sb.toString().trim()
+        }
+        if (output.isNotBlank()) Result.success(output)
+        else Result.failure(IllegalStateException("Translator returned empty output."))
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "Translation timed out", e)
+        Result.failure(Exception("Translation timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Translation failed", e)
+        Result.failure(e)
+    }
 }

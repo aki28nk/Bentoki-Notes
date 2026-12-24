@@ -403,6 +403,17 @@ fun BentoNoteCard(
                 }
             }
 
+            if (note.isSharedWithOthers()) {
+                Box(modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 2.dp)) {
+                    SharedToAvatarStrip(
+                        note = note,
+                        ink = ink,
+                        ringColor = bg,
+                        onShareClick = onOpen
+                    )
+                }
+            }
+
             if (note.checklistItems.isNotEmpty() || !hasImage) {
                 Row(
                     modifier = Modifier

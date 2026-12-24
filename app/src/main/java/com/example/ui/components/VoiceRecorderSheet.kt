@@ -34,13 +34,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +87,9 @@ import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SolarYellow
 import com.example.ui.theme.WarmCream
 import com.example.util.LocalHaptics
+import com.example.util.VoiceAudioRecorder
+import com.example.util.VoiceLanguages
+import com.example.util.VoiceNotePlayer
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.exp
@@ -96,7 +103,14 @@ fun VoiceRecorderSheet(
     aiAnalysis: VoiceAiAnalysis?,
     isAiBusy: Boolean,
     onAnalyzeWithAi: (String) -> Unit,
-    onSaveVoiceNote: (transcript: String, durationSec: Long, waveform: List<Double>, analysis: VoiceAiAnalysis?) -> Unit,
+    onSaveVoiceNote: (
+        transcript: String,
+        durationSec: Long,
+        waveform: List<Double>,
+        analysis: VoiceAiAnalysis?,
+        audioPath: String,
+        languageCode: String
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -115,9 +129,21 @@ fun VoiceRecorderSheet(
     var liveRms by remember { mutableFloatStateOf(0.08f) }
     var phase by remember { mutableFloatStateOf(0f) }
 
+    var selectedLanguage by remember { mutableStateOf(VoiceLanguages.byCode("en-US")) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
+    var recordedAudioPath by remember { mutableStateOf("") }
+    var isPreviewPlaying by remember { mutableStateOf(false) }
+
     val bars = remember { mutableStateListOf<Float>().apply { repeat(EQ_BAR_COUNT) { add(0.08f) } } }
     val peaks = remember { mutableStateListOf<Float>().apply { repeat(EQ_BAR_COUNT) { add(0.08f) } } }
     val savedHistory = remember { mutableStateListOf<Double>() }
+
+    val audioRecorder = remember(context) { VoiceAudioRecorder(context) }
+    val previewPlayer = remember(context) {
+        VoiceNotePlayer(context) {
+            isPreviewPlaying = false
+        }
+    }
 
     val recognizer = remember(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -125,20 +151,46 @@ fun VoiceRecorderSheet(
         } else null
     }
 
+    fun stopAllRecording() {
+        try {
+            recognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        val path = audioRecorder.stopRecording()
+        if (!path.isNullOrBlank()) {
+            recordedAudioPath = path
+        }
+        isRecording = false
+    }
+
     fun startListening() {
+        previewPlayer.stop()
+        isPreviewPlaying = false
         if (recognizer == null) {
-            statusText = "Live speech recognizer unavailable on this device — you can type below."
-            isRecording = false
+            // Fall back to direct audio-only recording when SpeechRecognizer is unavailable
+            val path = audioRecorder.startRecording()
+            if (path != null) {
+                recordedAudioPath = path
+                isRecording = true
+                statusText = "Recording audio (${selectedLanguage.name})…"
+                haptics.toggle()
+            } else {
+                statusText = "Voice capture unavailable on this device — you can type below."
+                isRecording = false
+            }
             return
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, selectedLanguage.code)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, selectedLanguage.code)
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { statusText = "Listening live…" }
-            override fun onBeginningOfSpeech() { statusText = "Transcribing…" }
+            override fun onReadyForSpeech(params: Bundle?) { statusText = "Listening live (${selectedLanguage.flag} ${selectedLanguage.name})…" }
+            override fun onBeginningOfSpeech() { statusText = "Transcribing in ${selectedLanguage.name}…" }
             override fun onRmsChanged(rmsdB: Float) {
                 val norm = ((rmsdB + 2f) / 11f).coerceIn(0.08f, 1f)
                 liveRms = norm
@@ -146,9 +198,12 @@ fun VoiceRecorderSheet(
                 savedHistory.add(norm.toDouble())
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { isRecording = false; statusText = "Recording paused" }
+            override fun onEndOfSpeech() {
+                stopAllRecording()
+                statusText = "Recording paused"
+            }
             override fun onError(error: Int) {
-                isRecording = false
+                stopAllRecording()
                 statusText = "Paused — tap mic to resume or edit transcript"
             }
             override fun onResults(results: Bundle?) {
@@ -156,8 +211,8 @@ fun VoiceRecorderSheet(
                 if (!text.isNullOrBlank()) {
                     transcript = if (transcript.isBlank()) text else "$transcript $text"
                 }
-                isRecording = false
-                statusText = "Ready for AI summary or save"
+                stopAllRecording()
+                statusText = "Ready to play, summarize, or save"
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
@@ -167,6 +222,11 @@ fun VoiceRecorderSheet(
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        // Attempt simultaneous local .m4a audio capture; fails silently if SpeechRecognizer holds mic exclusively
+        val maybePath = audioRecorder.startRecording()
+        if (!maybePath.isNullOrBlank()) {
+            recordedAudioPath = maybePath
+        }
         recognizer.startListening(intent)
         isRecording = true
         haptics.toggle()
@@ -233,15 +293,15 @@ fun VoiceRecorderSheet(
                 recognizer?.destroy()
             } catch (_: Exception) {
             }
+            audioRecorder.stopRecording()
+            previewPlayer.release()
         }
     }
 
     val closeSafely = {
-        try {
-            recognizer?.stopListening()
-        } catch (_: Exception) {
-        }
-        isRecording = false
+        stopAllRecording()
+        previewPlayer.stop()
+        isPreviewPlaying = false
         onDismiss()
     }
 
@@ -260,9 +320,10 @@ fun VoiceRecorderSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Top bar with explicit Back button so user can always return cleanly
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -288,6 +349,36 @@ fun VoiceRecorderSheet(
                 )
             }
             Text(statusText, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF9C9CA8))
+
+            // Searchable all-world-languages selector pill
+            Surface(
+                onClick = {
+                    haptics.tap()
+                    showLanguagePicker = true
+                },
+                shape = CircleShape,
+                color = Color(0xFF23232A),
+                border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                modifier = Modifier.height(48.dp).testTag("voice_language_picker_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Language, contentDescription = "Language", tint = SolarYellow, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "${selectedLanguage.flag} ${selectedLanguage.name}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Change",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SolarYellow
+                    )
+                }
+            }
 
             // Realistic dual-mirrored 52-band studio waveform equalizer with peak-hold dots
             Surface(
@@ -405,8 +496,7 @@ fun VoiceRecorderSheet(
                 Surface(
                     onClick = {
                         if (isRecording) {
-                            recognizer?.stopListening()
-                            isRecording = false
+                            stopAllRecording()
                             haptics.tap()
                         } else if (hasMicPermission) {
                             startListening()
@@ -432,6 +522,54 @@ fun VoiceRecorderSheet(
                             imageVector = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
                             contentDescription = if (isRecording) "Stop recording" else "Start recording",
                             modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+
+            // Playback preview button for recorded audio or transcript TTS
+            val canPreview = !isRecording && (previewPlayer.hasRealAudio(recordedAudioPath) || transcript.isNotBlank())
+            if (canPreview) {
+                Surface(
+                    onClick = {
+                        haptics.tap()
+                        if (isPreviewPlaying) {
+                            previewPlayer.stop()
+                            isPreviewPlaying = false
+                        } else {
+                            val ok = previewPlayer.play(
+                                audioPath = recordedAudioPath,
+                                transcriptFallback = transcript,
+                                languageTag = selectedLanguage.code,
+                                speed = 1.0f
+                            )
+                            isPreviewPlaying = ok
+                        }
+                    },
+                    shape = CircleShape,
+                    color = if (isPreviewPlaying) CoralTerracotta.copy(alpha = 0.2f) else Color(0xFF23232A),
+                    border = BorderStroke(1.dp, if (isPreviewPlaying) CoralTerracotta else Color(0x33FFFFFF)),
+                    modifier = Modifier.height(48.dp).testTag("voice_preview_play_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPreviewPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPreviewPlaying) "Stop playback" else "Play voice note",
+                            tint = if (isPreviewPlaying) CoralTerracotta else SageGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = when {
+                                isPreviewPlaying -> "Stop Preview"
+                                previewPlayer.hasRealAudio(recordedAudioPath) -> "Play Recording"
+                                else -> "Play Transcript Preview"
+                            },
+                            color = WarmCream,
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }
@@ -503,9 +641,18 @@ fun VoiceRecorderSheet(
                 }
                 Surface(
                     onClick = {
+                        stopAllRecording()
+                        previewPlayer.stop()
                         haptics.success()
                         val wf = if (savedHistory.isNotEmpty()) savedHistory.toList() else bars.take(32).map { it.toDouble() }
-                        onSaveVoiceNote(transcript.ifBlank { "Voice memo" }, elapsedSec.coerceAtLeast(1L), wf, aiAnalysis)
+                        onSaveVoiceNote(
+                            transcript.ifBlank { "Voice memo (${selectedLanguage.name})" },
+                            elapsedSec.coerceAtLeast(1L),
+                            wf,
+                            aiAnalysis,
+                            recordedAudioPath,
+                            selectedLanguage.code
+                        )
                     },
                     modifier = Modifier.weight(1f).height(48.dp).testTag("voice_save_button"),
                     shape = CircleShape,
@@ -521,5 +668,18 @@ fun VoiceRecorderSheet(
             }
             Spacer(modifier = Modifier.height(14.dp))
         }
+    }
+
+    if (showLanguagePicker) {
+        LanguagePickerSheet(
+            selectedCode = selectedLanguage.code,
+            title = "Voice Language (${VoiceLanguages.ALL.size})",
+            onSelect = { lang ->
+                selectedLanguage = lang
+                showLanguagePicker = false
+                haptics.tick()
+            },
+            onDismiss = { showLanguagePicker = false }
+        )
     }
 }

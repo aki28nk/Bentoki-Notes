@@ -88,6 +88,8 @@ data class NoteBlock(
     val caption: String = "",
     val voiceDurationSec: Long = 0L,
     val transcript: String = "",
+    val audioPath: String = "",
+    val voiceLanguage: String = "en-US",
     val waveform: List<Double> = emptyList(),
     val reminderEpochMs: Long = 0L,
     val reminderLabel: String = "",
@@ -143,6 +145,7 @@ data class NoteDocument(
     val categoryId: String? = null,
     val title: String = "Untitled Note",
     val noteType: String = "text", // text, checklist, image, collection, voice
+    val paperStyle: String = "default", // default, a4_unruled, a4_ruled
     val colorTheme: String = "#F5EED8",
     val emojiBadge: String? = null,
     val coverImageRef: String? = null,
@@ -177,6 +180,38 @@ data class ShareInvite(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AdminMember(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val role: String = "admin",
+    val grantedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AdminConfig(
+    val codeHash: String = "",
+    val codeHint: String = "",
+    val active: Boolean = false,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class WhatsNewAnnouncement(
+    val version: String = "",
+    val title: String = "",
+    val message: String = "",
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 // Safe Map conversion helpers matching firestore.rules strictly
 fun ChecklistItem.toFirestoreMap(): Map<String, Any> = mapOf(
     "id" to id,
@@ -205,6 +240,8 @@ fun NoteBlock.toFirestoreMap(): Map<String, Any> = mapOf(
     "caption" to caption,
     "voiceDurationSec" to voiceDurationSec,
     "transcript" to transcript,
+    "audioPath" to audioPath,
+    "voiceLanguage" to voiceLanguage,
     "waveform" to waveform,
     "reminderEpochMs" to reminderEpochMs,
     "reminderLabel" to reminderLabel,

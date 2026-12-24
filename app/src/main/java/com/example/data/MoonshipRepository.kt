@@ -18,7 +18,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.util.UUID
+
+const val PRIMARY_OWNER_EMAIL = "spectralfoodsaversidp@gmail.com"
+private const val ADMIN_CODE_DOMAIN = "bentoki_admin_v1:"
+
+fun hashAdminSecretCode(rawCode: String): String {
+    val normalized = rawCode.trim()
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$ADMIN_CODE_DOMAIN$normalized".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
 
 class MoonshipRepository(
     private val db: FirebaseFirestore,
@@ -321,6 +332,7 @@ class MoonshipRepository(
             "collaboratorProfiles" to listOf(ownerSummary.toFirestoreMap(), collaboratorSummary.toFirestoreMap()),
             "title" to title.trim().take(200).ifBlank { "Shared with @${collaborator.username}" },
             "noteType" to "text",
+            "paperStyle" to "default",
             "colorTheme" to colorTheme.take(16).ifBlank { "#F5EED8" },
             "favorite" to false,
             "important" to false,
@@ -420,6 +432,7 @@ class MoonshipRepository(
             "collaboratorProfiles" to emptyList<Map<String, Any>>(),
             "title" to title.trim().take(200),
             "noteType" to noteType,
+            "paperStyle" to "default",
             "colorTheme" to colorTheme.take(16),
             "favorite" to false,
             "important" to important,
@@ -454,6 +467,7 @@ class MoonshipRepository(
         val isOwner = note.ownerId == uid
         val payload = mutableMapOf<String, Any>(
             "title" to note.title.take(200),
+            "paperStyle" to if (note.paperStyle in setOf("default", "a4_unruled", "a4_ruled")) note.paperStyle else "default",
             "colorTheme" to note.colorTheme.take(16),
             "slidePagesEnabled" to note.slidePagesEnabled,
             "pageCount" to note.pageCount.coerceIn(1, 50),
@@ -648,6 +662,178 @@ class MoonshipRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "share_links")
         Result.failure(e)
+    }
+
+    // --- Admin Rights (Owner email + hashed Secret Code verification enforced in Firestore rules) ---
+
+    fun isCurrentUserPrimaryOwner(): Boolean {
+        val user = auth.currentUser ?: return false
+        return user.isEmailVerified && user.email.equals(PRIMARY_OWNER_EMAIL, ignoreCase = true)
+    }
+
+    fun observeIsAdmin(userId: String): Flow<Boolean> =
+        if (isCurrentUserPrimaryOwner()) {
+            kotlinx.coroutines.flow.flowOf(true)
+        } else {
+            db.collection("admins").document(userId)
+                .snapshots()
+                .map { snap -> snap.exists() }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    emit(false)
+                }
+        }
+
+    fun observeAdmins(): Flow<List<AdminMember>> =
+        db.collection("admins")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(AdminMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+
+    fun observeWhatsNew(): Flow<WhatsNewAnnouncement?> =
+        db.collection("app_config").document("whats_new")
+            .snapshots()
+            .map { snap ->
+                if (snap.exists()) {
+                    snap.toObject(WhatsNewAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else null
+            }
+            .catch { error ->
+                val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fsErr == null && error is CancellationException) throw error
+                emit(null)
+            }
+
+    suspend fun getAdminConfigHint(): Result<AdminConfig?> = try {
+        requireUserId()
+        val snap = db.collection("admin_config").document("settings").get().await()
+        val cfg = if (snap.exists()) {
+            snap.toObject(AdminConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else null
+        Result.success(cfg)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "admin_config/settings")
+        Result.failure(e)
+    }
+
+    suspend fun setOrRotateAdminCode(newRawCode: String): Result<Unit> = try {
+        val uid = requireUserId()
+        val clean = newRawCode.trim()
+        require(clean.length >= 6) { "Secret code must be at least 6 characters." }
+        val hash = hashAdminSecretCode(clean)
+        val hint = if (clean.length >= 4) "••••${clean.takeLast(2)}" else "••••"
+        db.collection("admin_config").document("settings").set(
+            mapOf(
+                "codeHash" to hash,
+                "codeHint" to hint,
+                "active" to true,
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "admin_config/settings")
+        Result.failure(e)
+    }
+
+    suspend fun disableAdminCode(): Result<Unit> = try {
+        val uid = requireUserId()
+        val disabledHash = hashAdminSecretCode("disabled_${UUID.randomUUID()}")
+        db.collection("admin_config").document("settings").set(
+            mapOf(
+                "codeHash" to disabledHash,
+                "codeHint" to "Disabled",
+                "active" to false,
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "admin_config/settings")
+        Result.failure(e)
+    }
+
+    suspend fun claimAdminWithCode(rawCode: String, profile: UserProfile?): Result<Unit> = try {
+        val uid = requireUserId()
+        val clean = rawCode.trim()
+        require(clean.length >= 6) { "Enter a valid admin secret code (6+ characters)." }
+        val claimHash = hashAdminSecretCode(clean)
+        val displayName = (profile?.displayName?.ifBlank { auth.currentUser?.displayName ?: "Admin" }
+            ?: (auth.currentUser?.displayName ?: "Admin")).take(80)
+        val username = (profile?.username ?: "").take(40)
+        db.collection("admins").document(uid).set(
+            mapOf(
+                "userId" to uid,
+                "displayName" to displayName,
+                "username" to username,
+                "role" to "admin",
+                "grantedBy" to "secret_code",
+                "claimHash" to claimHash,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "admins/${auth.currentUser?.uid}")
+        Result.failure(IllegalStateException("Invalid or inactive admin secret code."))
+    }
+
+    suspend fun revokeAdmin(targetUid: String): Result<Unit> = try {
+        requireUserId()
+        db.collection("admins").document(targetUid).delete().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "admins/$targetUid")
+        Result.failure(e)
+    }
+
+    suspend fun publishWhatsNew(version: String, title: String, message: String): Result<Unit> = try {
+        val uid = requireUserId()
+        db.collection("app_config").document("whats_new").set(
+            mapOf(
+                "version" to version.trim().take(40).ifBlank { "Update" },
+                "title" to title.trim().take(100).ifBlank { "What's New" },
+                "message" to message.trim().take(1200),
+                "updatedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "app_config/whats_new")
+        Result.failure(e)
+    }
+
+    suspend fun fetchPublicUserCount(): Result<Int> = try {
+        requireUserId()
+        val snap = db.collection("usernames").limit(20).get().await()
+        Result.success(snap.size())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        Result.success(0)
     }
 }
 
