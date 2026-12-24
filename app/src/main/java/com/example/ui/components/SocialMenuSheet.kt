@@ -183,8 +183,9 @@ fun SocialMenuSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = WarmCream.copy(alpha = 0.88f)
                         )
-                        if (guestAuthError != null) {
-                            Text(guestAuthError!!, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
+                        val err = guestAuthError
+                        if (err != null) {
+                            Text(err, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
                         }
                         GoogleSignInButton(
                             onAuthSuccess = {

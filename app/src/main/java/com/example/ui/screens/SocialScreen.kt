@@ -231,8 +231,9 @@ fun SocialScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = WarmCream.copy(alpha = 0.88f)
                             )
-                            if (guestAuthError != null) {
-                                Text(guestAuthError!!, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
+                            val err = guestAuthError
+                            if (err != null) {
+                                Text(err, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
                             }
                             GoogleSignInButton(
                                 onAuthSuccess = {
@@ -315,11 +316,12 @@ fun SocialScreen(
                                 contentColor = Color(0xFF141416)
                             )
                         }
-                        if (nicknameFeedback != null) {
+                        val feedback = nicknameFeedback
+                        if (feedback != null) {
                             Text(
-                                text = nicknameFeedback!!.second,
+                                text = feedback.second,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (nicknameFeedback!!.first) SageGreen else CoralTerracotta
+                                color = if (feedback.first) SageGreen else CoralTerracotta
                             )
                         }
                     }

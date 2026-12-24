@@ -324,9 +324,10 @@ fun ProfileScreen(
                             }
                         }
 
-                        if (authError != null) {
+                        val err = authError
+                        if (err != null) {
                             Text(
-                                text = authError!!,
+                                text = err,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CoralTerracotta
                             )

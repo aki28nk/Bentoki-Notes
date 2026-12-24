@@ -150,14 +150,15 @@ fun AuthScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (errorMessage != null) {
+                val err = errorMessage
+                if (err != null) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = CoralTerracotta.copy(alpha = 0.16f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = errorMessage!!,
+                            text = err,
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFFFB5A6),
                             modifier = Modifier.padding(14.dp),

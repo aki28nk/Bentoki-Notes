@@ -131,8 +131,9 @@ fun SocialShareSheet(
                             color = Color(0xFFB5B5BE),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        if (authError != null) {
-                            Text(authError!!, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
+                        val err = authError
+                        if (err != null) {
+                            Text(err, color = CoralTerracotta, style = MaterialTheme.typography.labelSmall)
                         }
                         GoogleSignInButton(
                             onAuthSuccess = {
@@ -269,8 +270,8 @@ fun SocialShareSheet(
                         onGenerateShareLink(selectedRole) { token ->
                             val url = "bentoki://note/${note.id}?token=$token"
                             generatedLink = url
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes Invite Link", url))
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Notes Invite Link", url))
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("social_create_link_button"),

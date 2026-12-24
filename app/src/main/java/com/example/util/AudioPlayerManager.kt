@@ -38,10 +38,11 @@ class VoiceAudioRecorder(private val context: Context) {
 
     fun startRecording(): String? {
         stopRecording()
+        var r: MediaRecorder? = null
         return try {
             val dir = File(context.filesDir, "voice_notes").apply { mkdirs() }
             val file = File(dir, "voice_${UUID.randomUUID().toString().take(12)}.m4a")
-            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
             } else {
                 @Suppress("DEPRECATION")
@@ -60,6 +61,7 @@ class VoiceAudioRecorder(private val context: Context) {
             file.absolutePath
         } catch (e: Exception) {
             Log.w("VoiceAudioRecorder", "Local audio capture unavailable: ${e.message}")
+            try { r?.release() } catch (_: Exception) {}
             activeFile?.delete()
             activeFile = null
             recorder = null
@@ -178,35 +180,51 @@ class VoiceNotePlayer(
         if (clean.isEmpty()) return false
         usingTts = true
         val startSpeak = {
-            val locale = Locale.forLanguageTag(languageTag.ifBlank { "en-US" })
-            tts?.language = locale
-            tts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
-            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) {
-                    onFinished()
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    onFinished()
-                }
-            })
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "bentoki_voice_${System.currentTimeMillis()}")
-        }
-        if (tts == null) {
-            tts = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                    startSpeak()
+            try {
+                val engine = tts
+                if (engine == null) {
+                    notifyFinishedOnMain()
                 } else {
-                    onFinished()
+                    val locale = Locale.forLanguageTag(languageTag.ifBlank { "en-US" })
+                    engine.language = locale
+                    engine.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+                    engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) {
+                            notifyFinishedOnMain()
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            notifyFinishedOnMain()
+                        }
+                    })
+                    engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "bentoki_voice_${System.currentTimeMillis()}")
                 }
+            } catch (e: Exception) {
+                Log.w("VoiceNotePlayer", "TTS speak failed: ${e.message}")
+                notifyFinishedOnMain()
             }
-        } else if (ttsReady) {
-            startSpeak()
         }
-        return true
+        return try {
+            if (tts == null) {
+                tts = TextToSpeech(context.applicationContext) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        ttsReady = true
+                        startSpeak()
+                    } else {
+                        notifyFinishedOnMain()
+                    }
+                }
+            } else if (ttsReady) {
+                startSpeak()
+            }
+            true
+        } catch (e: Exception) {
+            Log.w("VoiceNotePlayer", "TTS init failed: ${e.message}")
+            notifyFinishedOnMain()
+            false
+        }
     }
 
     fun seekTo(ms: Int) {
@@ -220,7 +238,10 @@ class VoiceNotePlayer(
 
     fun setSpeed(speed: Float) {
         if (usingTts) {
-            tts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+            try {
+                tts?.setSpeechRate(speed.coerceIn(0.5f, 2.0f))
+            } catch (_: Exception) {
+            }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
                 mediaPlayer?.let { mp ->

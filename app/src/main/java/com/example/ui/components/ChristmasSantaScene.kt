@@ -313,34 +313,52 @@ fun SantaChariotFlightOverlay(
     // Deep jolly Santa voice via TextToSpeech with synthesized Ho-Ho-Ho fallback
     var santaTts by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(active) {
-        var ttsInstance: TextToSpeech? = null
-        try {
-            ttsInstance = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val tts = ttsInstance ?: return@TextToSpeech
-                    tts.language = Locale.US
-                    tts.setPitch(0.58f)
-                    tts.setSpeechRate(0.84f)
-                    tts.speak(
-                        "Ho! Ho! Ho! Merry Christmas! I got your wish letter!",
-                        TextToSpeech.QUEUE_FLUSH,
-                        null,
-                        "santa_hohoho"
-                    )
-                } else {
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        var disposed = false
+        val ttsHolder = arrayOfNulls<TextToSpeech>(1)
+        val fallbackPlay = {
+            mainHandler.post {
+                if (!disposed) {
                     scope.launch { com.example.util.UiSoundPlayer.playSantaHoHoHo() }
                 }
             }
-            santaTts = ttsInstance
+        }
+        try {
+            val created = TextToSpeech(context.applicationContext) { status ->
+                if (disposed) return@TextToSpeech
+                if (status == TextToSpeech.SUCCESS) {
+                    mainHandler.post {
+                        if (disposed) return@post
+                        val tts = ttsHolder[0] ?: return@post
+                        try {
+                            tts.language = Locale.US
+                            tts.setPitch(0.58f)
+                            tts.setSpeechRate(0.84f)
+                            tts.speak(
+                                "Ho! Ho! Ho! Merry Christmas! I got your wish letter!",
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "santa_hohoho"
+                            )
+                        } catch (_: Exception) {
+                            fallbackPlay()
+                        }
+                    }
+                } else {
+                    fallbackPlay()
+                }
+            }
+            ttsHolder[0] = created
+            santaTts = created
         } catch (_: Exception) {
-            scope.launch { com.example.util.UiSoundPlayer.playSantaHoHoHo() }
+            fallbackPlay()
         }
         onDispose {
-            try {
-                ttsInstance?.stop()
-                ttsInstance?.shutdown()
-            } catch (_: Exception) {
-            }
+            disposed = true
+            val tts = ttsHolder[0]
+            ttsHolder[0] = null
+            try { tts?.stop() } catch (_: Exception) {}
+            try { tts?.shutdown() } catch (_: Exception) {}
             santaTts = null
         }
     }

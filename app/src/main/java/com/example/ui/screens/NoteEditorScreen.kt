@@ -325,8 +325,17 @@ fun NoteEditorScreen(
     val view = LocalView.current
     val isDarkPage = pageColor.isDarkSurface()
     SideEffect {
-        val activity = context as? android.app.Activity ?: return@SideEffect
-        val controller = WindowCompat.getInsetsController(activity.window, view)
+        var ctx: Context? = context
+        var win: android.view.Window? = null
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is android.app.Activity) {
+                win = ctx.window
+                break
+            }
+            ctx = ctx.baseContext
+        }
+        val window = win ?: (ctx as? android.app.Activity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
         controller.isAppearanceLightStatusBars = !isDarkPage
         controller.isAppearanceLightNavigationBars = !isDarkPage
     }
@@ -826,7 +835,7 @@ fun NoteEditorScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
-                                    Text(draft.aiSummary!!, style = MaterialTheme.typography.bodyMedium, color = ink.copy(alpha = 0.85f))
+                                    Text(draft.aiSummary.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = ink.copy(alpha = 0.85f))
                                 }
                             }
                         }
@@ -960,8 +969,8 @@ fun NoteEditorScreen(
                                                     iconSize = 18.dp,
                                                     animStyle = IconAnimStyle.ROTATE,
                                                     onClick = {
-                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                        cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                        cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
                                                         mutate { n -> n.copy(blocks = n.blocks.filterNot { it.id == block.id }) }
                                                         focusedHighlightBlockId = null
                                                         haptics.tap()
@@ -974,8 +983,8 @@ fun NoteEditorScreen(
                                                     iconSize = 18.dp,
                                                     animStyle = IconAnimStyle.BOUNCE,
                                                     onClick = {
-                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                        cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
+                                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                        cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Notes", block.text))
                                                         haptics.tap()
                                                     }
                                                 )
@@ -2074,11 +2083,12 @@ fun NoteEditorScreen(
         )
     }
 
-    if (cropTargetRef != null) {
+    val activeCropRef = cropTargetRef
+    if (activeCropRef != null) {
         ImageCropDialog(
-            sourceRef = cropTargetRef!!,
+            sourceRef = activeCropRef,
             onCropped = { newPath ->
-                val old = cropTargetRef!!
+                val old = activeCropRef
                 cropTargetRef = null
                 mutate { n ->
                     n.copy(

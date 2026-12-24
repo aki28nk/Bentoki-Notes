@@ -88,7 +88,19 @@ fun LiveCameraDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val composeLifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleOwner = remember(context, composeLifecycleOwner) {
+        var ctx: android.content.Context? = context
+        var found: androidx.lifecycle.LifecycleOwner? = null
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is androidx.lifecycle.LifecycleOwner) {
+                found = ctx
+                break
+            }
+            ctx = ctx.baseContext
+        }
+        found ?: (ctx as? androidx.lifecycle.LifecycleOwner) ?: composeLifecycleOwner
+    }
     val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
 
@@ -154,26 +166,34 @@ fun LiveCameraDialog(
 
     DisposableEffect(hasPermission, lensFacing) {
         if (!hasPermission) return@DisposableEffect onDispose { }
+        var disposed = false
         var provider: ProcessCameraProvider? = null
-        val future = ProcessCameraProvider.getInstance(context)
-        val listener = Runnable {
-            try {
-                provider = future.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
+        try {
+            val future = ProcessCameraProvider.getInstance(context)
+            val listener = Runnable {
+                if (disposed) return@Runnable
+                try {
+                    provider = future.get()
+                    if (disposed) return@Runnable
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    val selector = CameraSelector.Builder()
+                        .requireLensFacing(lensFacing)
+                        .build()
+                    provider?.unbindAll()
+                    provider?.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
+                    cameraError = null
+                } catch (e: Exception) {
+                    cameraError = e.localizedMessage ?: "Live camera unavailable on this device."
                 }
-                val selector = CameraSelector.Builder()
-                    .requireLensFacing(lensFacing)
-                    .build()
-                provider?.unbindAll()
-                provider?.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
-                cameraError = null
-            } catch (e: Exception) {
-                cameraError = e.localizedMessage ?: "Live camera unavailable on this device."
             }
+            future.addListener(listener, ContextCompat.getMainExecutor(context))
+        } catch (e: Exception) {
+            cameraError = e.localizedMessage ?: "Live camera unavailable on this device."
         }
-        future.addListener(listener, ContextCompat.getMainExecutor(context))
         onDispose {
+            disposed = true
             try {
                 provider?.unbindAll()
             } catch (_: Exception) { }
@@ -204,22 +224,27 @@ fun LiveCameraDialog(
         val dir = File(context.filesDir, "note_images").apply { mkdirs() }
         val outFile = File(dir, "cam_${UUID.randomUUID()}.jpg")
         val options = ImageCapture.OutputFileOptions.Builder(outFile).build()
-        imageCapture.takePicture(
-            options,
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    isCapturing = false
-                    haptics.success()
-                    onPhotoCaptured(outFile.absolutePath)
-                }
+        try {
+            imageCapture.takePicture(
+                options,
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        isCapturing = false
+                        haptics.success()
+                        onPhotoCaptured(outFile.absolutePath)
+                    }
 
-                override fun onError(exception: ImageCaptureException) {
-                    isCapturing = false
-                    Toast.makeText(context, "Capture failed: ${exception.localizedMessage}", Toast.LENGTH_SHORT).show()
+                    override fun onError(exception: ImageCaptureException) {
+                        isCapturing = false
+                        Toast.makeText(context, "Capture failed: ${exception.localizedMessage}", Toast.LENGTH_SHORT).show()
+                    }
                 }
-            }
-        )
+            )
+        } catch (e: Exception) {
+            isCapturing = false
+            Toast.makeText(context, "Capture failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Dialog(

@@ -111,10 +111,16 @@ fun ImageCropDialog(
         isProcessingPreview = true
         delay(120)
         val result = withContext(Dispatchers.IO) {
-            val loaded = ImageStorageHelper.loadBitmap(context, sourceRef) ?: return@withContext null
-            val out = ImageStorageHelper.removeBackgroundBitmap(loaded, bgSensitivity)
-            if (out != loaded) loaded.recycle()
-            out
+            try {
+                val loaded = ImageStorageHelper.loadBitmap(context, sourceRef, maxSide = 960) ?: return@withContext null
+                val out = ImageStorageHelper.removeBackgroundBitmap(loaded, bgSensitivity)
+                if (out != loaded) loaded.recycle()
+                out
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: Exception) {
+                null
+            }
         }
         cutoutPreview = result
         isProcessingPreview = false
@@ -184,9 +190,10 @@ fun ImageCropDialog(
                         .fillMaxWidth()
                         .height(220.dp)
                         .graphicsLayer { rotationZ = animatedRotation }
-                    if (removeBg && cutoutPreview != null) {
+                    val previewBitmap = cutoutPreview?.takeIf { !it.isRecycled }
+                    if (removeBg && previewBitmap != null) {
                         Image(
-                            bitmap = cutoutPreview!!.asImageBitmap(),
+                            bitmap = previewBitmap.asImageBitmap(),
                             contentDescription = "Background removed preview",
                             contentScale = ContentScale.Fit,
                             modifier = imgMod

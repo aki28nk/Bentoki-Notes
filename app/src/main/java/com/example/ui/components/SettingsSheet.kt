@@ -214,9 +214,10 @@ fun SettingsSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = WarmCream.copy(alpha = 0.85f)
                         )
-                        if (guestAuthError != null) {
+                        val err = guestAuthError
+                        if (err != null) {
                             Text(
-                                text = guestAuthError!!,
+                                text = err,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CoralTerracotta
                             )
@@ -845,8 +846,9 @@ fun SettingsSheet(
                                     unfocusedBorderColor = Color(0xFF34343D)
                                 )
                             )
-                            if (adminCodeFeedback != null) {
-                                val (ok, msg) = adminCodeFeedback!!
+                            val codeFeedback = adminCodeFeedback
+                            if (codeFeedback != null) {
+                                val (ok, msg) = codeFeedback
                                 Text(
                                     text = msg,
                                     color = if (ok) SageGreen else CoralTerracotta,

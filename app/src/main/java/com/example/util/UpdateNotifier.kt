@@ -70,7 +70,7 @@ object UpdateNotifier {
             ?: "Tap to view details and update Bentoki Notes."
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_bentoki)
             .setContentTitle("Bentoki Notes ${info.latestVersion} is ready")
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))

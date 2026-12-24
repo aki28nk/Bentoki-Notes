@@ -261,8 +261,8 @@ fun InAppUpdateDialog(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Bentoki Notes Update", updateInfo.downloadPageUrl))
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Notes Update", updateInfo.downloadPageUrl))
                         copied = true
                         haptics.success()
                     },

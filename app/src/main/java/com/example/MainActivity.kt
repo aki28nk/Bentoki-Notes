@@ -645,7 +645,8 @@ private fun AuthenticatedMoonshipApp(
                 .statusBarsPadding()
                 .padding(top = 8.dp, start = 20.dp, end = 20.dp)
         ) {
-            if (bannerMessage != null) {
+            val msg = bannerMessage
+            if (msg != null) {
                 Surface(
                     shape = CircleShape,
                     color = Color(0xE618181D),
@@ -653,7 +654,7 @@ private fun AuthenticatedMoonshipApp(
                 ) {
                     TextButton(onClick = viewModel::dismissBanner) {
                         Text(
-                            text = bannerMessage!!,
+                            text = msg,
                             color = WarmCream,
                             style = MaterialTheme.typography.labelLarge
                         )
@@ -887,9 +888,10 @@ private fun AuthenticatedMoonshipApp(
         )
     }
 
-    if (showUpdateDialog && updateInfo?.hasUpdate == true) {
+    val pendingUpdate = updateInfo
+    if (showUpdateDialog && pendingUpdate?.hasUpdate == true) {
         InAppUpdateDialog(
-            updateInfo = updateInfo!!,
+            updateInfo = pendingUpdate,
             onSkipVersion = { ver ->
                 dismissedUpdateVersion = ver
                 viewModel.skipUpdateVersion(ver)

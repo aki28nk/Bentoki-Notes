@@ -9,7 +9,10 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.exp
 import kotlin.math.sin
@@ -88,6 +91,13 @@ object PageFlipSoundPlayer {
                 pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
 
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) return@withContext
+            val bufferBytes = maxOf(pcm.size * 2, minBuf)
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -102,14 +112,17 @@ object PageFlipSoundPlayer {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(pcm.size * 2)
+                .setBufferSizeInBytes(bufferBytes)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            Thread.sleep(durationMs.toLong() + 30L)
-            track.release()
+            try {
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(durationMs.toLong() + 30L)
+            } finally {
+                try { track.stop() } catch (_: Exception) {}
+                try { track.release() } catch (_: Exception) {}
+            }
         } catch (_: Exception) {
         }
     }
@@ -122,6 +135,7 @@ object PageFlipSoundPlayer {
 object UiSoundPlayer {
     @Volatile
     var enabled: Boolean = true
+    private val soundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     suspend fun playClick() = playTone(freqStart = 760f, freqEnd = 420f, durationMs = 42, gain = 0.24f)
 
@@ -208,7 +222,7 @@ object UiSoundPlayer {
 
     fun playSaveChime(context: Context) {
         if (!enabled) return
-        Thread {
+        soundScope.launch {
             playNotes(
                 notes = listOf(
                     523.25f to 70,  // C5
@@ -218,37 +232,14 @@ object UiSoundPlayer {
                 gapMs = 14,
                 gain = 0.22f
             )
-        }.start()
+        }
     }
 
     fun playTrashCrumple(context: Context) {
         if (!enabled) return
-        Thread {
-            try {
-                val sampleRate = 22050
-                val durationMs = 180
-                val numSamples = (sampleRate * durationMs) / 1000
-                val pcm = ShortArray(numSamples)
-                var lp = 0f
-                for (i in 0 until numSamples) {
-                    val t = i.toFloat() / numSamples
-                    val burst = when {
-                        t < 0.28f -> sin(Math.PI * (t / 0.28f)).toFloat()
-                        t < 0.62f -> sin(Math.PI * ((t - 0.28f) / 0.34f)).toFloat() * 0.8f
-                        else -> exp(-(t - 0.62f) * 8f) * 0.55f
-                    }
-                    val noise = Random.nextFloat() * 2f - 1f
-                    lp = lp * 0.55f + noise * 0.45f
-                    val crinkle = (noise - lp) * 0.68f + lp * 0.32f
-                    val thud = if (t > 0.6f) sin(2.0 * Math.PI * 115.0 * (t - 0.6f)).toFloat() * exp(-(t - 0.6f) * 14f) * 0.45f else 0f
-                    val sample = (crinkle * burst * 0.36f + thud)
-                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                }
-                writeAndPlay(pcm, sampleRate, durationMs)
-            } catch (_: Exception) {
-            }
-        }.start()
+        soundScope.launch {
+            playTrashCrumple()
+        }
     }
 
     suspend fun playSantaHoHoHo() = withContext(Dispatchers.IO) {
@@ -371,6 +362,13 @@ object UiSoundPlayer {
     }
 
     private fun writeAndPlay(pcm: ShortArray, sampleRate: Int, durationMs: Int) {
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0 || pcm.isEmpty()) return
+        val bufferBytes = maxOf(pcm.size * 2, minBuf)
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -385,13 +383,17 @@ object UiSoundPlayer {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(pcm.size * 2)
+            .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-        track.write(pcm, 0, pcm.size)
-        track.play()
-        Thread.sleep(durationMs.toLong() + 30L)
-        track.release()
+        try {
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            Thread.sleep(durationMs.toLong() + 30L)
+        } finally {
+            try { track.stop() } catch (_: Exception) {}
+            try { track.release() } catch (_: Exception) {}
+        }
     }
 }
 

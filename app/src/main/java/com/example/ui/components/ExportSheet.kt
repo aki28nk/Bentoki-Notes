@@ -128,8 +128,9 @@ fun ExportSheet(
                 }
             }
 
-            if (statusMessage != null) {
-                Text(statusMessage!!, style = MaterialTheme.typography.labelMedium, color = WarmCream)
+            val msg = statusMessage
+            if (msg != null) {
+                Text(msg, style = MaterialTheme.typography.labelMedium, color = WarmCream)
             }
             Spacer(modifier = Modifier.height(16.dp))
         }

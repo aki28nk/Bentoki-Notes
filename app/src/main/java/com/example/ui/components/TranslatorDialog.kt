@@ -210,8 +210,8 @@ fun TranslatorSheet(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Bentoki Translation", translatedText))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Translation", translatedText))
                                     copiedFeedback = true
                                     haptics.success()
                                 },

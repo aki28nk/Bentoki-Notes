@@ -195,18 +195,19 @@ fun AdminPanelSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val issuedCode = lastIssuedCode.orEmpty()
                                 Column {
                                     Text("Copy & share now (stored hashed)", style = MaterialTheme.typography.labelSmall, color = SageGreen)
                                     Text(
-                                        lastIssuedCode!!,
+                                        issuedCode,
                                         fontFamily = JetBrainsMono,
                                         color = WarmCream,
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
                                 IconButton(onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Bentoki Admin Code", lastIssuedCode))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Admin Code", issuedCode))
                                     haptics.success()
                                     codeFeedback = true to "Code copied to clipboard"
                                 }) {
@@ -279,11 +280,12 @@ fun AdminPanelSheet(
                             Text("Revoke / Disable Active Code", color = CoralTerracotta)
                         }
                     }
-                    if (codeFeedback != null) {
+                    val cFeedback = codeFeedback
+                    if (cFeedback != null) {
                         Text(
-                            text = codeFeedback!!.second,
+                            text = cFeedback.second,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (codeFeedback!!.first) SageGreen else CoralTerracotta
+                            color = if (cFeedback.first) SageGreen else CoralTerracotta
                         )
                     }
                 }
@@ -348,11 +350,12 @@ fun AdminPanelSheet(
                     ) {
                         Text("Publish to Settings → What's New", fontWeight = FontWeight.SemiBold)
                     }
-                    if (annFeedback != null) {
+                    val aFeedback = annFeedback
+                    if (aFeedback != null) {
                         Text(
-                            text = annFeedback!!.second,
+                            text = aFeedback.second,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (annFeedback!!.first) SageGreen else CoralTerracotta
+                            color = if (aFeedback.first) SageGreen else CoralTerracotta
                         )
                     }
                 }

@@ -110,6 +110,8 @@ object ImageStorageHelper {
             }
             finalBmp.recycle()
             outFile.absolutePath
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -131,6 +133,8 @@ object ImageStorageHelper {
             }
             result.recycle()
             outFile.absolutePath
+        } catch (_: OutOfMemoryError) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -214,28 +218,27 @@ object ImageStorageHelper {
             seed(w - 1, py)
         }
 
+        fun visitNeighbor(n: Int) {
+            if (visited[n]) return
+            val d = minDistToSamples(pixels[n])
+            if (d <= threshold) {
+                visited[n] = true
+                bgMask[n] = 1
+                queue[tail++] = n
+            } else if (d <= threshold + featherRange) {
+                visited[n] = true
+                bgMask[n] = 2
+            }
+        }
+
         while (head < tail) {
             val cur = queue[head++]
             val cx = cur % w
             val cy = cur / w
-            val neighbors = intArrayOf(
-                if (cx > 0) cur - 1 else -1,
-                if (cx < w - 1) cur + 1 else -1,
-                if (cy > 0) cur - w else -1,
-                if (cy < h - 1) cur + w else -1
-            )
-            for (n in neighbors) {
-                if (n < 0 || visited[n]) continue
-                val d = minDistToSamples(pixels[n])
-                if (d <= threshold) {
-                    visited[n] = true
-                    bgMask[n] = 1
-                    queue[tail++] = n
-                } else if (d <= threshold + featherRange) {
-                    visited[n] = true
-                    bgMask[n] = 2
-                }
-            }
+            if (cx > 0) visitNeighbor(cur - 1)
+            if (cx < w - 1) visitNeighbor(cur + 1)
+            if (cy > 0) visitNeighbor(cur - w)
+            if (cy < h - 1) visitNeighbor(cur + w)
         }
 
         for (i in pixels.indices) {
@@ -256,12 +259,33 @@ object ImageStorageHelper {
         return out
     }
 
-    fun loadBitmap(context: Context, ref: String): Bitmap? {
-        val resId = resolveDrawableRes(ref)
-        if (resId != null) {
-            return BitmapFactory.decodeResource(context.resources, resId)
+    fun loadBitmap(context: Context, ref: String, maxSide: Int = 1280): Bitmap? {
+        return try {
+            val resId = resolveDrawableRes(ref)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val path = if (resId != null) {
+                BitmapFactory.decodeResource(context.resources, resId, bounds)
+                null
+            } else {
+                val f = File(ref)
+                if (!f.exists()) return null
+                BitmapFactory.decodeFile(f.absolutePath, bounds)
+                f.absolutePath
+            }
+            var sample = 1
+            while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            if (resId != null) {
+                BitmapFactory.decodeResource(context.resources, resId, opts)
+            } else {
+                BitmapFactory.decodeFile(path, opts)
+            }
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
         }
-        val f = File(ref)
-        return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
     }
 }
