@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.firebase.configureAppCheck
 import com.example.firebase.isFirebaseInitialized
-import com.example.ui.components.isChristmasKeyword
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -40,12 +39,5 @@ class ExampleRobolectricTest {
     assertNotNull("MainActivity instance should exist", activity)
     assertFalse("MainActivity should not finish on launch", activity.isFinishing)
     controller.destroy()
-  }
-
-  @Test
-  fun `Christmas easter egg keyword detection works`() {
-    assertTrue(isChristmasKeyword("My Christmas wishlist"))
-    assertTrue(isChristmasKeyword("Santa list"))
-    assertFalse(isChristmasKeyword("Grocery list"))
   }
 }

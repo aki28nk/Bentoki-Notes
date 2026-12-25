@@ -155,71 +155,6 @@ object UiSoundPlayer {
         )
     }
 
-    suspend fun playChristmasJingle() = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext
-        // Festive "Jingle Bells" opening motif (E5-E5-E5  E5-G5-C5-D5-E5)
-        playNotes(
-            notes = listOf(
-                659.25f to 110,
-                659.25f to 110,
-                659.25f to 180,
-                659.25f to 110,
-                783.99f to 110,
-                523.25f to 110,
-                587.33f to 110,
-                659.25f to 220
-            ),
-            gain = 0.18f
-        )
-    }
-
-    suspend fun playSleighBells() = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext
-        playNotes(
-            notes = listOf(
-                1046.50f to 65,
-                1318.51f to 65,
-                1567.98f to 70,
-                1318.51f to 65,
-                1567.98f to 90,
-                2093.00f to 120
-            ),
-            gapMs = 16,
-            gain = 0.14f
-        )
-    }
-
-    suspend fun playElfChime() = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext
-        playNotes(
-            notes = listOf(
-                587.33f to 75,   // D5
-                783.99f to 75,   // G5
-                987.77f to 85,   // B5
-                1174.66f to 140  // D6
-            ),
-            gapMs = 18,
-            gain = 0.18f
-        )
-    }
-
-    suspend fun playGiftPop() = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext
-        // Crisp celebratory unwrap pop + warm sparkling chord arpeggio
-        playTone(freqStart = 280f, freqEnd = 980f, durationMs = 95, gain = 0.28f)
-        playNotes(
-            notes = listOf(
-                523.25f to 80,
-                659.25f to 80,
-                783.99f to 80,
-                1046.50f to 140,
-                1318.51f to 210
-            ),
-            gapMs = 14,
-            gain = 0.19f
-        )
-    }
-
     fun playSaveChime(context: Context) {
         if (!enabled) return
         soundScope.launch {
@@ -239,42 +174,6 @@ object UiSoundPlayer {
         if (!enabled) return
         soundScope.launch {
             playTrashCrumple()
-        }
-    }
-
-    suspend fun playSantaHoHoHo() = withContext(Dispatchers.IO) {
-        if (!enabled) return@withContext
-        try {
-            // Deep jovial 3-beat "HO! HO! HO!" bass formant bounce
-            val sampleRate = 22050
-            val beatMs = 260
-            val gapMs = 85
-            val totalMs = beatMs * 3 + gapMs * 2
-            val totalSamples = (sampleRate * totalMs) / 1000
-            val pcm = ShortArray(totalSamples)
-            val baseFreqs = listOf(128.0, 118.0, 108.0)
-            var cursor = 0
-            for (beat in baseFreqs.indices) {
-                val baseF = baseFreqs[beat]
-                val count = (sampleRate * beatMs) / 1000
-                var phase = 0.0
-                for (i in 0 until count) {
-                    if (cursor >= pcm.size) break
-                    val t = i.toFloat() / count
-                    val env = sin(Math.PI * t.coerceIn(0f, 1f)).toFloat() * exp(-t * 1.4f)
-                    val pitchBend = 1.0 - 0.16 * t
-                    val freq = baseF * pitchBend
-                    phase += (2.0 * Math.PI * freq) / sampleRate
-                    val breath = (Random.nextFloat() * 2f - 1f) * 0.12f * exp(-t * 5f)
-                    val voice = (sin(phase) * 0.58 + sin(phase * 2.0) * 0.28 + sin(phase * 3.0) * 0.14).toFloat()
-                    val sample = (voice + breath) * env * 0.42f
-                    pcm[cursor++] = (sample * Short.MAX_VALUE).toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-                }
-                cursor += (sampleRate * gapMs) / 1000
-            }
-            writeAndPlay(pcm, sampleRate, totalMs)
-        } catch (_: Exception) {
         }
     }
 

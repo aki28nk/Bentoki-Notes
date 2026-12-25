@@ -114,7 +114,6 @@ import com.example.data.UserProfile
 import com.example.ui.DeletedToastItem
 import com.example.ui.components.AnimatedIconButton
 import com.example.ui.components.AvatarCircle
-import com.example.ui.components.ChristmasTreeIconButton
 import com.example.ui.components.CircleIconActionButton
 import com.example.ui.components.GradientStatusBarScrim
 import com.example.ui.components.IconAnimStyle
@@ -171,7 +170,6 @@ fun DashboardScreen(
     onCreateFolderWithNotes: (Set<String>, String) -> Unit = { _, _ -> },
     onDeleteMultipleNotes: (Set<String>) -> Unit = {},
     onShareMultipleNotes: (List<NoteDocument>) -> Unit = {},
-    onOpenChristmasTree: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
@@ -317,30 +315,16 @@ fun DashboardScreen(
                         }
                     }
                 } else {
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "My\nNotes",
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 38.sp,
-                                lineHeight = 40.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = (-0.8).sp
-                            ),
-                            color = onCanvas
-                        )
-                        ChristmasTreeIconButton(
-                            onClick = {
-                                haptics.tap()
-                                onOpenChristmasTree()
-                            },
-                            modifier = Modifier
-                                .padding(bottom = 2.dp)
-                                .testTag("dashboard_christmas_tree_button")
-                        )
-                    }
+                    Text(
+                        text = "My\nNotes",
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 38.sp,
+                            lineHeight = 40.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (-0.8).sp
+                        ),
+                        color = onCanvas
+                    )
                 }
 
                 Row(

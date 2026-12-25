@@ -56,21 +56,14 @@ import com.example.ui.MoonshipViewModel
 import com.example.ui.components.AdminPanelSheet
 import com.example.ui.components.AiNoteBuilderSheet
 import com.example.ui.components.CategoryManagerSheet
-import com.example.ui.components.ChristmasSnowOverlay
-import com.example.ui.components.Dec25GiftBoxOverlay
 import com.example.ui.components.ExportSheet
 import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.components.LiquidGlassConfig
 import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
-import com.example.ui.components.SantaChariotFlightOverlay
-import com.example.ui.components.SantaWishLetterDialog
 import com.example.ui.components.SocialShareSheet
 import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
-import com.example.ui.components.isChristmasDay
-import com.example.ui.components.isChristmasKeyword
-import com.example.ui.components.isChristmasSeason
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NoteEditorScreen
@@ -334,32 +327,10 @@ private fun AuthenticatedMoonshipApp(
     var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var notifiedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var showAiNoteBuilder by remember { mutableStateOf(false) }
-    var showChristmasSnow by remember { mutableStateOf(isChristmasSeason()) }
-    var showChristmasGreeting by remember { mutableStateOf(isChristmasSeason()) }
-    var christmasJinglePlayed by remember { mutableStateOf(false) }
-    var showSantaWishDialog by remember { mutableStateOf(false) }
-    var showSantaFlight by remember { mutableStateOf(false) }
-    var pendingWishText by remember { mutableStateOf("") }
-    var showDec25Gift by remember { mutableStateOf(isChristmasDay()) }
     var translatorInitialText by remember { mutableStateOf("") }
     var translatorReplaceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var snapTriggerKey by remember { mutableIntStateOf(0) }
     var snapDustColor by remember { mutableStateOf(CoralTerracotta) }
-
-    val triggerChristmasEasterEgg: () -> Unit = {
-        showChristmasSnow = true
-        showChristmasGreeting = true
-        if (!christmasJinglePlayed) {
-            christmasJinglePlayed = true
-            scope.launch { UiSoundPlayer.playChristmasJingle() }
-        }
-    }
-
-    LaunchedEffect(searchQuery) {
-        if (isChristmasKeyword(searchQuery)) {
-            triggerChristmasEasterEgg()
-        }
-    }
 
     val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
 
@@ -424,7 +395,6 @@ private fun AuthenticatedMoonshipApp(
                     scope.launch { UiSoundPlayer.playClick() }
                     showAiNoteBuilder = true
                 },
-                onChristmasTrigger = triggerChristmasEasterEgg,
                 onDeleteWithSnap = { target ->
                     haptics.snapDelete()
                     scope.launch { UiSoundPlayer.playTrashCrumple() }
@@ -627,10 +597,6 @@ private fun AuthenticatedMoonshipApp(
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share ${selected.size} notes"))
                     }
-                },
-                onOpenChristmasTree = {
-                    scope.launch { UiSoundPlayer.playClick() }
-                    showSantaWishDialog = true
                 }
             )
         }
@@ -690,68 +656,6 @@ private fun AuthenticatedMoonshipApp(
                 }
             }
         }
-
-        // Festive Christmas snow overlay — HOME SCREEN ONLY (zero frame loop overhead in notes/social/menus)
-        val onHomeScreen = activeNote == null && !showSocialScreen && !showProfileScreen && !showSettingsScreen && !showTrashScreen
-        ChristmasSnowOverlay(
-            active = showChristmasSnow && onHomeScreen,
-            showGreetingBanner = showChristmasGreeting && onHomeScreen,
-            onDismissBanner = { showChristmasGreeting = false },
-            onDisableSnow = {
-                showChristmasSnow = false
-                showChristmasGreeting = false
-                christmasJinglePlayed = false
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Santa's reindeer chariot wish delivery & Elf confirmation pop-up (Home Screen)
-        SantaChariotFlightOverlay(
-            active = showSantaFlight && onHomeScreen,
-            wishText = pendingWishText,
-            onComplete = {
-                showSantaFlight = false
-                pendingWishText = ""
-            }
-        )
-
-        // Dec 25 interactive Gift Box with snow + chocolate-chip cookie burst (Home Screen)
-        Dec25GiftBoxOverlay(
-            visible = showDec25Gift && onHomeScreen && !showSantaFlight,
-            onOpenedSound = {
-                haptics.success()
-                scope.launch { UiSoundPlayer.playGiftPop() }
-            },
-            onDismiss = { showDec25Gift = false }
-        )
-    }
-
-    if (showSantaWishDialog) {
-        SantaWishLetterDialog(
-            snowEnabled = showChristmasSnow,
-            onToggleSnow = {
-                if (showChristmasSnow) {
-                    showChristmasSnow = false
-                    showChristmasGreeting = false
-                    christmasJinglePlayed = false
-                } else {
-                    showChristmasSnow = true
-                    showChristmasGreeting = true
-                    scope.launch { UiSoundPlayer.playChristmasJingle() }
-                }
-            },
-            onSendWishToSanta = { wish ->
-                showSantaWishDialog = false
-                pendingWishText = wish
-                showSantaFlight = true
-                scope.launch { UiSoundPlayer.playSleighBells() }
-            },
-            onPreviewDec25Gift = {
-                showSantaWishDialog = false
-                showDec25Gift = true
-            },
-            onDismiss = { showSantaWishDialog = false }
-        )
     }
 
     // --- Modals & Sheets ---

@@ -181,7 +181,6 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import com.example.ui.components.BrushControlPanel
 import com.example.ui.components.PencilKitFloatingDock
-import com.example.ui.components.isChristmasKeyword
 import com.example.util.UiSoundPlayer
 import androidx.compose.ui.draw.clipToBounds
 import java.text.SimpleDateFormat
@@ -210,7 +209,6 @@ fun NoteEditorScreen(
     onSummarizeWithAi: (NoteDocument) -> Unit,
     onOpenTranslator: (initialText: String, onReplace: ((String) -> Unit)?) -> Unit = { _, _ -> },
     onOpenAiBuilder: () -> Unit = {},
-    onChristmasTrigger: () -> Unit = {},
     onDeleteWithSnap: (NoteDocument) -> Unit
 ) {
     val context = LocalContext.current
@@ -785,7 +783,6 @@ fun NoteEditorScreen(
                             BasicTextField(
                                 value = draft.title,
                                 onValueChange = { t ->
-                                    if (isChristmasKeyword(t)) onChristmasTrigger()
                                     mutate { it.copy(title = t) }
                                 },
                                 textStyle = MaterialTheme.typography.displayMedium.copy(
@@ -1756,7 +1753,6 @@ fun NoteEditorScreen(
                                         if (tip == "eraser") showSizeSlider = true
                                         if (tip == "stamp_snow") {
                                             brushColor = Color(0xFF38BDF8)
-                                            onChristmasTrigger()
                                         }
                                     },
                                     onToggleRuler = {
