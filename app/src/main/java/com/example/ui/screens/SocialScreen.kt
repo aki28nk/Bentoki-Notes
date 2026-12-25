@@ -46,7 +46,12 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,11 +105,32 @@ fun SocialScreen(
     onSearchNicknames: (String) -> Unit,
     onClearSearch: () -> Unit,
     onCreateSharedNote: (target: UsernameEntry, title: String, colorHex: String, role: String) -> Unit,
+    onCreateSharedNoteGroup: (targets: List<UsernameEntry>, title: String, colorHex: String, role: String) -> Unit = { targets, title, color, role ->
+        targets.firstOrNull()?.let { onCreateSharedNote(it, title, color, role) }
+    },
     onSharePersonalNote: (note: NoteDocument, target: UsernameEntry, role: String) -> Unit,
     onOpenNote: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val haptics = LocalHaptics.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    SideEffect {
+        var ctx: Context? = context
+        var win: android.view.Window? = null
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) {
+                win = ctx.window
+                break
+            }
+            ctx = ctx.baseContext
+        }
+        val window = win ?: (ctx as? Activity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        // SocialScreen is always dark ObsidianCanvas -> force crisp white status & nav bar icons
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+    }
 
     BackHandler {
         onClearSearch()
@@ -113,7 +142,7 @@ fun SocialScreen(
     var isSavingNickname by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedTarget by remember { mutableStateOf<UsernameEntry?>(null) }
+    var selectedTargets by remember { mutableStateOf<List<UsernameEntry>>(emptyList()) }
     var selectedRole by remember { mutableStateOf("editor") }
     var newSharedTitle by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf("#F5EED8") }
@@ -401,7 +430,7 @@ fun SocialScreen(
                                         username = col.username,
                                         photoUrl = col.photoUrl
                                     )
-                                    val isSel = selectedTarget?.userId == col.uid
+                                    val isSel = selectedTargets.any { it.userId == col.uid }
                                     Surface(
                                         shape = CircleShape,
                                         color = if (isSel) SolarYellow.copy(alpha = 0.22f) else Color(0xFF25252D),
@@ -410,7 +439,11 @@ fun SocialScreen(
                                             .clip(CircleShape)
                                             .clickable {
                                                 haptics.tick()
-                                                selectedTarget = entry
+                                                selectedTargets = if (isSel) {
+                                                    selectedTargets.filterNot { it.userId == col.uid }
+                                                } else if (selectedTargets.size < 24) {
+                                                    selectedTargets + entry
+                                                } else selectedTargets
                                             }
                                     ) {
                                         Row(
@@ -427,7 +460,7 @@ fun SocialScreen(
                         }
 
                         searchResults.forEach { user ->
-                            val isSel = selectedTarget?.userId == user.userId
+                            val isSel = selectedTargets.any { it.userId == user.userId }
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (isSel) SolarYellow.copy(alpha = 0.16f) else Color(0xFF23232B),
@@ -437,7 +470,11 @@ fun SocialScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable {
                                         haptics.tick()
-                                        selectedTarget = user
+                                        selectedTargets = if (isSel) {
+                                            selectedTargets.filterNot { it.userId == user.userId }
+                                        } else if (selectedTargets.size < 24) {
+                                            selectedTargets + user
+                                        } else selectedTargets
                                     }
                             ) {
                                 Row(
@@ -453,136 +490,177 @@ fun SocialScreen(
                                     if (isSel) {
                                         Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = SolarYellow)
                                     } else {
-                                        Text("Select", color = WarmCream, style = MaterialTheme.typography.labelMedium)
+                                        Text("Add", color = WarmCream, style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
                         }
 
-                        // Action panel once a friend is selected: Share Personal Note OR Create New Shared Note
-                        AnimatedVisibility(visible = selectedTarget != null) {
-                            val target = selectedTarget
-                            if (target != null) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        // Action panel once 1..24 friends are selected: Share Personal Note OR Create New Group Shared Note
+                        AnimatedVisibility(visible = selectedTargets.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Group (${selectedTargets.size + 1} / 25 people incl. you)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = SolarYellow
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf("editor" to "Can Edit", "viewer" to "Can View").forEach { (rKey, rLabel) ->
-                                            FilterChip(
-                                                selected = selectedRole == rKey,
-                                                onClick = { selectedRole = rKey },
-                                                label = { Text(rLabel) },
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = SolarYellow,
-                                                    selectedLabelColor = Color(0xFF141416)
-                                                )
-                                            )
-                                        }
-                                    }
-
-                                    // Share an existing PERSONAL note!
-                                    if (personalNotes.isNotEmpty()) {
-                                        Text(
-                                            "Share a Personal Note with @${target.username}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = SageGreen
-                                        )
-                                        Row(
-                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    selectedTargets.forEach { t ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = SolarYellow.copy(alpha = 0.18f),
+                                            border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.5f))
                                         ) {
-                                            personalNotes.take(15).forEach { pNote ->
-                                                val chosen = selectedPersonalNoteId == pNote.id
-                                                Surface(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    color = if (chosen) SageGreen else parseHexColor(pNote.colorTheme).copy(alpha = 0.9f),
-                                                    border = BorderStroke(
-                                                        if (chosen) 2.dp else 1.dp,
-                                                        if (chosen) Color.White else Color.Transparent
-                                                    ),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .clickable {
-                                                            haptics.tick()
-                                                            selectedPersonalNoteId = if (chosen) null else pNote.id
-                                                        }
-                                                ) {
-                                                    Text(
-                                                        text = pNote.title.ifBlank { "Untitled" },
-                                                        color = if (chosen) Color(0xFF141416) else parseHexColor(pNote.colorTheme).contrastingInk(),
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        val noteToShare = personalNotes.firstOrNull { it.id == selectedPersonalNoteId }
-                                        if (noteToShare != null) {
-                                            Button(
-                                                onClick = {
-                                                    haptics.success()
-                                                    onSharePersonalNote(noteToShare, target, selectedRole)
-                                                    selectedPersonalNoteId = null
-                                                },
-                                                modifier = Modifier.fillMaxWidth().height(46.dp),
-                                                shape = CircleShape,
-                                                colors = ButtonDefaults.buttonColors(containerColor = SageGreen, contentColor = Color(0xFF141416))
-                                            ) {
-                                                Icon(Icons.Rounded.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Share '${noteToShare.title.ifBlank { "Note" }}' with @${target.username}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
-
-                                    // Or create a brand-new shared note
-                                    OutlinedTextField(
-                                        value = newSharedTitle,
-                                        onValueChange = { newSharedTitle = it },
-                                        label = { Text("Or new shared note title") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        socialNoteColors.forEach { hex ->
-                                            val sel = selectedColor == hex
-                                            Box(
+                                            Row(
                                                 modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(parseHexColor(hex))
-                                                    .border(if (sel) 2.5.dp else 1.dp, if (sel) Color.White else Color.Transparent, CircleShape)
-                                                    .clickable { selectedColor = hex }
-                                            )
+                                                    .clickable { selectedTargets = selectedTargets.filterNot { it.userId == t.userId } }
+                                                    .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text("@${t.username}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                                Icon(Icons.Rounded.Close, contentDescription = "Remove @${t.username}", tint = Color.White, modifier = Modifier.size(14.dp))
+                                            }
                                         }
                                     }
-                                    Button(
-                                        onClick = {
-                                            haptics.success()
-                                            onCreateSharedNote(
-                                                target,
-                                                newSharedTitle.ifBlank { "Shared with @${target.username}" },
-                                                selectedColor,
-                                                selectedRole
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("editor" to "Can Edit", "viewer" to "Can View").forEach { (rKey, rLabel) ->
+                                        FilterChip(
+                                            selected = selectedRole == rKey,
+                                            onClick = { selectedRole = rKey },
+                                            label = { Text(rLabel) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = SolarYellow,
+                                                selectedLabelColor = Color(0xFF141416)
                                             )
-                                            newSharedTitle = ""
-                                        },
-                                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                                        shape = CircleShape,
-                                        colors = ButtonDefaults.buttonColors(containerColor = WarmCream, contentColor = Color(0xFF141416))
-                                    ) {
-                                        Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Create Shared Note", fontWeight = FontWeight.SemiBold)
+                                        )
                                     }
+                                }
+
+                                // Share an existing PERSONAL note to all selected friends!
+                                if (personalNotes.isNotEmpty()) {
+                                    val targetLabel = if (selectedTargets.size == 1) {
+                                        "@${selectedTargets.first().username}"
+                                    } else {
+                                        "${selectedTargets.size} people"
+                                    }
+                                    Text(
+                                        "Share a Personal Note with $targetLabel",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SageGreen
+                                    )
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        personalNotes.take(15).forEach { pNote ->
+                                            val chosen = selectedPersonalNoteId == pNote.id
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (chosen) SageGreen else parseHexColor(pNote.colorTheme).copy(alpha = 0.9f),
+                                                border = BorderStroke(
+                                                    if (chosen) 2.dp else 1.dp,
+                                                    if (chosen) Color.White else Color.Transparent
+                                                ),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable {
+                                                        haptics.tick()
+                                                        selectedPersonalNoteId = if (chosen) null else pNote.id
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = pNote.title.ifBlank { "Untitled" },
+                                                    color = if (chosen) Color(0xFF141416) else parseHexColor(pNote.colorTheme).contrastingInk(),
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val noteToShare = personalNotes.firstOrNull { it.id == selectedPersonalNoteId }
+                                    if (noteToShare != null) {
+                                        Button(
+                                            onClick = {
+                                                haptics.success()
+                                                selectedTargets.forEach { t ->
+                                                    onSharePersonalNote(noteToShare, t, selectedRole)
+                                                }
+                                                selectedPersonalNoteId = null
+                                            },
+                                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(containerColor = SageGreen, contentColor = Color(0xFF141416))
+                                        ) {
+                                            Icon(Icons.Rounded.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Share '${noteToShare.title.ifBlank { "Note" }}' with $targetLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+
+                                // Or create a brand-new shared note (supports 2–25 people!)
+                                OutlinedTextField(
+                                    value = newSharedTitle,
+                                    onValueChange = { newSharedTitle = it },
+                                    label = { Text("Or new shared note title") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    socialNoteColors.forEach { hex ->
+                                        val sel = selectedColor == hex
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(parseHexColor(hex))
+                                                .border(if (sel) 2.5.dp else 1.dp, if (sel) Color.White else Color.Transparent, CircleShape)
+                                                .clickable { selectedColor = hex }
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        haptics.success()
+                                        val fallbackTitle = if (selectedTargets.size == 1) {
+                                            "Shared with @${selectedTargets.first().username}"
+                                        } else {
+                                            "Group Note (${selectedTargets.size + 1})"
+                                        }
+                                        onCreateSharedNoteGroup(
+                                            selectedTargets,
+                                            newSharedTitle.ifBlank { fallbackTitle },
+                                            selectedColor,
+                                            selectedRole
+                                        )
+                                        newSharedTitle = ""
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = WarmCream, contentColor = Color(0xFF141416))
+                                ) {
+                                    Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        if (selectedTargets.size == 1) "Create Shared Note" else "Create Group Shared Note (${selectedTargets.size + 1})",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
@@ -684,7 +762,8 @@ fun SharedToAvatarStrip(
     modifier: Modifier = Modifier
 ) {
     val profiles = note.collaboratorProfiles
-    val displayProfiles = if (profiles.isNotEmpty()) profiles.take(3) else emptyList()
+    val displayProfiles = if (profiles.isNotEmpty()) profiles.take(4) else emptyList()
+    val extraCount = (maxOf(note.memberUids.size, profiles.size) - displayProfiles.size).coerceAtLeast(0)
     val fallbackCount = if (displayProfiles.isEmpty()) note.memberUids.size.coerceAtLeast(1) else 0
 
     Row(
@@ -699,6 +778,7 @@ fun SharedToAvatarStrip(
         )
         Box(modifier = Modifier.height(38.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                var nextIdx = 0
                 if (displayProfiles.isNotEmpty()) {
                     displayProfiles.forEachIndexed { idx, col ->
                         AvatarCircle(
@@ -709,8 +789,29 @@ fun SharedToAvatarStrip(
                             borderWidth = 2.dp,
                             modifier = Modifier
                                 .offset(x = (-idx * 10).dp)
-                                .zIndex((10 - idx).toFloat())
+                                .zIndex((12 - idx).toFloat())
                         )
+                    }
+                    nextIdx = displayProfiles.size
+                    if (extraCount > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF282832),
+                            border = BorderStroke(2.dp, ringColor),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .offset(x = (-nextIdx * 10).dp)
+                                .zIndex(4f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "+$extraCount",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        nextIdx++
                     }
                 } else {
                     repeat(fallbackCount.coerceAtMost(2)) { idx ->
@@ -732,8 +833,8 @@ fun SharedToAvatarStrip(
                             }
                         }
                     }
+                    nextIdx = fallbackCount.coerceAtMost(2)
                 }
-                val shareIdx = if (displayProfiles.isNotEmpty()) displayProfiles.size else fallbackCount.coerceAtMost(2)
                 Surface(
                     shape = CircleShape,
                     color = ink.copy(alpha = 0.2f),
@@ -741,7 +842,7 @@ fun SharedToAvatarStrip(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .size(36.dp)
-                        .offset(x = (-shareIdx * 10).dp)
+                        .offset(x = (-nextIdx * 10).dp)
                         .zIndex(1f)
                         .clip(CircleShape)
                         .clickable { onShareClick() }

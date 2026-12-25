@@ -127,13 +127,15 @@ fun InteractiveRulerOverlay(
 @Composable
 fun ShapesOverlayLayer(
     shapes: List<ShapeData>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useWidthRefHeight: Boolean = false
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
+        val refH = if (useWidthRefHeight) (size.width * 1.6f).coerceAtLeast(1f) else size.height
         shapes.forEach { s ->
             val color = parseHexColor(s.colorHex)
-            val p1 = Offset((s.x1 * size.width).toFloat(), (s.y1 * size.height).toFloat())
-            val p2 = Offset((s.x2 * size.width).toFloat(), (s.y2 * size.height).toFloat())
+            val p1 = Offset((s.x1 * size.width).toFloat(), (s.y1 * refH).toFloat())
+            val p2 = Offset((s.x2 * size.width).toFloat(), (s.y2 * refH).toFloat())
             val style = if (s.filled) Fill else Stroke(
                 width = s.strokePx.toFloat().coerceAtLeast(2f),
                 cap = StrokeCap.Round,

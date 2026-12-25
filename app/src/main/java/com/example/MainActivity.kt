@@ -61,6 +61,7 @@ import com.example.ui.components.InAppUpdateDialog
 import com.example.ui.components.LiquidGlassConfig
 import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
+import com.example.ui.components.NotesAiChatSheet
 import com.example.ui.components.SocialShareSheet
 import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
@@ -311,8 +312,11 @@ private fun AuthenticatedMoonshipApp(
     val updateError by viewModel.updateError.collectAsStateWithLifecycle()
     val translationResult by viewModel.translationResult.collectAsStateWithLifecycle()
     val isTranslating by viewModel.isTranslating.collectAsStateWithLifecycle()
+    val notesChatMessages by viewModel.notesChatMessages.collectAsStateWithLifecycle()
+    val isNotesChatBusy by viewModel.isNotesChatBusy.collectAsStateWithLifecycle()
 
     var activeNoteId by remember { mutableStateOf<String?>(null) }
+    var shareTargetNoteId by remember { mutableStateOf<String?>(null) }
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showSocialScreen by remember { mutableStateOf(false) }
@@ -323,6 +327,7 @@ private fun AuthenticatedMoonshipApp(
     var showExportSheet by remember { mutableStateOf(false) }
     var showAdminPanel by remember { mutableStateOf(false) }
     var showTranslatorSheet by remember { mutableStateOf(false) }
+    var showNotesAiChat by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var notifiedUpdateVersion by remember { mutableStateOf<String?>(null) }
@@ -381,7 +386,10 @@ private fun AuthenticatedMoonshipApp(
                     }
                 },
                 onBack = { activeNoteId = null },
-                onOpenShareSheet = { showShareSheet = true },
+                onOpenShareSheet = {
+                    shareTargetNoteId = activeNote.id
+                    showShareSheet = true
+                },
                 onOpenExportSheet = { showExportSheet = true },
                 onOpenVoiceSheet = { showVoiceSheet = true },
                 onSummarizeWithAi = viewModel::summarizeNoteWithAi,
@@ -423,6 +431,17 @@ private fun AuthenticatedMoonshipApp(
                 onCreateSharedNote = { target, title, colorHex, role ->
                     viewModel.createSharedNoteWith(
                         target = target,
+                        title = title,
+                        colorTheme = colorHex,
+                        role = role
+                    ) { newNoteId ->
+                        showSocialScreen = false
+                        activeNoteId = newNoteId
+                    }
+                },
+                onCreateSharedNoteGroup = { targets, title, colorHex, role ->
+                    viewModel.createSharedNoteGroup(
+                        targets = targets,
                         title = title,
                         colorTheme = colorHex,
                         role = role
@@ -597,6 +616,24 @@ private fun AuthenticatedMoonshipApp(
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share ${selected.size} notes"))
                     }
+                },
+                onOpenAiChat = {
+                    showNotesAiChat = true
+                },
+                onCreateSharedNote = {
+                    viewModel.createNoteAndOpen(
+                        title = "Shared Note",
+                        noteType = "text",
+                        colorTheme = "#9EC5E5"
+                    ) { newId ->
+                        shareTargetNoteId = newId
+                        activeNoteId = newId
+                        showShareSheet = true
+                    }
+                },
+                onShareExistingNote = { note ->
+                    shareTargetNoteId = note.id
+                    showShareSheet = true
                 }
             )
         }
@@ -768,27 +805,43 @@ private fun AuthenticatedMoonshipApp(
         )
     }
 
-    if (showShareSheet && activeNote != null) {
+    val shareTargetNote = allNotes.firstOrNull { it.id == (shareTargetNoteId ?: activeNoteId) }
+    if (showShareSheet && shareTargetNote != null) {
         SocialShareSheet(
-            note = activeNote,
+            note = shareTargetNote,
             currentUserId = currentUserId,
             currentUsername = profile?.username ?: "",
             isGuest = isGuest,
             onAuthSuccess = {
                 showShareSheet = false
+                shareTargetNoteId = null
                 onAuthUpgraded()
             },
             searchResult = searchUserResult,
             searchResults = searchUserResults,
             searchStatus = searchUserStatus,
             onLookupUser = viewModel::lookupCollaborator,
-            onInviteUser = { entry, role -> viewModel.inviteCollaborator(activeNote, entry, role) },
-            onRemoveCollaborator = { targetUid -> viewModel.removeCollaborator(activeNote, targetUid) },
-            onGenerateShareLink = { role, onToken -> viewModel.generateShareLink(activeNote, role, onToken) },
+            onInviteUser = { entry, role -> viewModel.inviteCollaborator(shareTargetNote, entry, role) },
+            onRemoveCollaborator = { targetUid -> viewModel.removeCollaborator(shareTargetNote, targetUid) },
+            onGenerateShareLink = { role, onToken -> viewModel.generateShareLink(shareTargetNote, role, onToken) },
             onDismiss = {
                 viewModel.clearCollaboratorSearch()
                 showShareSheet = false
+                shareTargetNoteId = null
             }
+        )
+    }
+
+    if (showNotesAiChat) {
+        val activeUserNotes = allNotes.filter { !it.isTrashed() && it.noteType != "collection" }
+        NotesAiChatSheet(
+            noteCount = activeUserNotes.size,
+            messages = notesChatMessages,
+            isBusy = isNotesChatBusy,
+            isDark = prefs.darkTheme,
+            onSendMessage = { prompt -> viewModel.sendNotesChatMessage(prompt, activeUserNotes) },
+            onClearChat = viewModel::clearNotesChat,
+            onDismiss = { showNotesAiChat = false }
         )
     }
 

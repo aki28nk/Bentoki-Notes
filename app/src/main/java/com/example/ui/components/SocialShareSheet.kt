@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PersonRemove
@@ -88,6 +90,7 @@ fun SocialShareSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -99,8 +102,8 @@ fun SocialShareSheet(
                 Column {
                     Text("Collaborators & Sharing", style = MaterialTheme.typography.headlineMedium, color = Color.White)
                     Text(
-                        if (note.isSharedWithOthers()) "Shared with ${note.collaboratorProfiles.size} people"
-                        else "Private note — not shared yet",
+                        if (note.isSharedWithOthers()) "Shared • ${note.memberUids.size} / 25 people"
+                        else "Private note — add friends to share",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (note.isSharedWithOthers()) SageGreen else Color(0xFF9C9CA8)
                     )
@@ -251,13 +254,15 @@ fun SocialShareSheet(
                             Text(person.displayName, color = Color.White, style = MaterialTheme.typography.bodyLarge)
                             Text("@${person.username} • ${person.role}", color = Color(0xFF9C9CA8), style = MaterialTheme.typography.labelSmall)
                         }
-                        if (isOwner) {
+                        if (isOwner && person.uid != note.ownerId) {
                             IconButton(onClick = {
                                 haptics.tap()
                                 onRemoveCollaborator(person.uid)
                             }) {
                                 Icon(Icons.Rounded.PersonRemove, contentDescription = "Remove collaborator", tint = CoralTerracotta)
                             }
+                        } else if (person.uid == note.ownerId) {
+                            Text("Owner", color = SolarYellow, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

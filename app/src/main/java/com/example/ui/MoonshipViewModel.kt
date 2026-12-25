@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiRepository
+import com.example.ai.NotesChatMessage
 import com.example.ai.VoiceAiAnalysis
 import com.example.data.AdminConfig
 import com.example.data.AdminMember
@@ -193,6 +194,12 @@ class MoonshipViewModel(
 
     private val _isTranslating = MutableStateFlow(false)
     val isTranslating: StateFlow<Boolean> = _isTranslating.asStateFlow()
+
+    private val _notesChatMessages = MutableStateFlow<List<NotesChatMessage>>(emptyList())
+    val notesChatMessages: StateFlow<List<NotesChatMessage>> = _notesChatMessages.asStateFlow()
+
+    private val _isNotesChatBusy = MutableStateFlow(false)
+    val isNotesChatBusy: StateFlow<Boolean> = _isNotesChatBusy.asStateFlow()
 
     private var didAutoCheckUpdate = false
 
@@ -721,12 +728,49 @@ class MoonshipViewModel(
         }
     }
 
+    fun createSharedNoteGroup(
+        targets: List<UsernameEntry>,
+        title: String,
+        colorTheme: String,
+        role: String,
+        onCreated: (String) -> Unit
+    ) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            _bannerMessage.value = "Sign in with Google to create shared notes."
+            return@launch
+        }
+        if (targets.isEmpty()) {
+            _bannerMessage.value = "Pick at least one friend to share with."
+            return@launch
+        }
+        _saveStatus.value = "Sharing…"
+        repository.createSharedNoteGroup(
+            title = title,
+            colorTheme = colorTheme,
+            collaborators = targets,
+            role = role,
+            ownerProfile = profileState.value
+        ).onSuccess { newId ->
+            _saveStatus.value = "Shared"
+            _bannerMessage.value = if (targets.size == 1) {
+                "Created shared note with @${targets.first().username}"
+            } else {
+                "Created group note with ${targets.size} friends"
+            }
+            clearCollaboratorSearch()
+            onCreated(newId)
+        }.onFailure { err ->
+            _saveStatus.value = "Error"
+            _bannerMessage.value = err.localizedMessage ?: "Failed to create shared note"
+        }
+    }
+
     fun inviteCollaborator(note: NoteDocument, entry: UsernameEntry, role: String) = viewModelScope.launch {
         if (isGuest || repository == null) {
             _bannerMessage.value = "Sign in with Google to share notes."
             return@launch
         }
-        repository.addCollaborator(note, entry, role)
+        repository.addCollaborator(note, entry, role, ownerProfile = profileState.value)
             .onSuccess {
                 _bannerMessage.value = "Shared with @${entry.username} as $role"
                 clearCollaboratorSearch()
@@ -864,6 +908,44 @@ class MoonshipViewModel(
 
     fun clearTranslation() {
         _translationResult.value = null
+    }
+
+    fun sendNotesChatMessage(rawQuestion: String, notes: List<NoteDocument>) {
+        val question = rawQuestion.trim()
+        if (question.isEmpty() || _isNotesChatBusy.value) return
+        val historySnapshot = _notesChatMessages.value
+        val userMsg = NotesChatMessage(isUser = true, text = question)
+        val assistantId = UUID.randomUUID().toString()
+        val placeholder = NotesChatMessage(id = assistantId, isUser = false, text = "")
+        _notesChatMessages.value = historySnapshot + userMsg + placeholder
+        _isNotesChatBusy.value = true
+
+        viewModelScope.launch {
+            aiRepository.chatWithNotes(
+                history = historySnapshot,
+                question = question,
+                notes = notes,
+                onPartial = { streamed ->
+                    _notesChatMessages.update { list ->
+                        list.map { if (it.id == assistantId) it.copy(text = streamed) else it }
+                    }
+                }
+            ).onSuccess { finalReply ->
+                _notesChatMessages.update { list ->
+                    list.map { if (it.id == assistantId) it.copy(text = finalReply, isError = false) else it }
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Couldn't answer right now. Please try again."
+                _notesChatMessages.update { list ->
+                    list.map { if (it.id == assistantId) it.copy(text = msg, isError = true) else it }
+                }
+            }
+            _isNotesChatBusy.value = false
+        }
+    }
+
+    fun clearNotesChat() {
+        _notesChatMessages.value = emptyList()
     }
 
     fun buildNoteWithAi(promptText: String, onCreated: (String) -> Unit) {

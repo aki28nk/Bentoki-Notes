@@ -140,8 +140,8 @@ object ImageStorageHelper {
         }
     }
 
-    fun removeBackgroundBitmap(source: Bitmap, sensitivity: Float = 0.28f): Bitmap {
-        // Cap max processing size for instant responsiveness on phone CPUs
+    fun removeBackgroundBitmap(source: Bitmap, sensitivity: Float = 0.24f): Bitmap {
+        // Cap max processing size for crisp quality and smooth responsiveness on phone CPUs
         val maxSide = 960
         val scale = if (maxOf(source.width, source.height) > maxSide) {
             maxSide.toFloat() / maxOf(source.width, source.height).toFloat()
@@ -156,54 +156,111 @@ object ImageStorageHelper {
 
         val w = working.width
         val h = working.height
-        val pixels = IntArray(w * h)
+        val total = w * h
+        val pixels = IntArray(total)
         working.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        // Sample average color from the 4 corners + edge midpoints
-        val sampleCoords = listOf(
-            0 to 0, (w - 1) to 0, 0 to (h - 1), (w - 1) to (h - 1),
-            w / 2 to 0, w / 2 to (h - 1), 0 to h / 2, (w - 1) to h / 2
-        )
-        val cornerColors = sampleCoords.map { (sx, sy) ->
-            pixels[sy.coerceIn(0, h - 1) * w + sx.coerceIn(0, w - 1)]
+        // 1. Sample the entire perimeter ring (all 4 edges) and quantize into color clusters
+        //    so uneven lighting, shadows, or gradients along the backdrop are handled cleanly.
+        val bucketCounts = HashMap<Int, Int>(64)
+        val bucketSumR = HashMap<Int, Long>(64)
+        val bucketSumG = HashMap<Int, Long>(64)
+        val bucketSumB = HashMap<Int, Long>(64)
+        val step = maxOf(1, minOf(w, h) / 80)
+
+        fun recordBorderPixel(c: Int) {
+            if (((c ushr 24) and 0xFF) < 20) return
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            val key = ((r ushr 4) shl 8) or ((g ushr 4) shl 4) or (b ushr 4)
+            bucketCounts[key] = (bucketCounts[key] ?: 0) + 1
+            bucketSumR[key] = (bucketSumR[key] ?: 0L) + r
+            bucketSumG[key] = (bucketSumG[key] ?: 0L) + g
+            bucketSumB[key] = (bucketSumB[key] ?: 0L) + b
         }
 
-        fun colorDist(c1: Int, c2: Int): Float {
-            val r1 = (c1 ushr 16) and 0xFF
-            val g1 = (c1 ushr 8) and 0xFF
-            val b1 = c1 and 0xFF
-            val r2 = (c2 ushr 16) and 0xFF
-            val g2 = (c2 ushr 8) and 0xFF
-            val b2 = c2 and 0xFF
+        for (px in 0 until w step step) {
+            recordBorderPixel(pixels[px])
+            recordBorderPixel(pixels[(h - 1) * w + px])
+            if (h > 4) {
+                recordBorderPixel(pixels[2 * w + px])
+                recordBorderPixel(pixels[(h - 3) * w + px])
+            }
+        }
+        for (py in 0 until h step step) {
+            recordBorderPixel(pixels[py * w])
+            recordBorderPixel(pixels[py * w + (w - 1)])
+            if (w > 4) {
+                recordBorderPixel(pixels[py * w + 2])
+                recordBorderPixel(pixels[py * w + (w - 3)])
+            }
+        }
+
+        val topBuckets = bucketCounts.entries
+            .sortedByDescending { it.value }
+            .take(6)
+            .map { (key, count) ->
+                val ar = ((bucketSumR[key] ?: 0L) / count).toInt().coerceIn(0, 255)
+                val ag = ((bucketSumG[key] ?: 0L) / count).toInt().coerceIn(0, 255)
+                val ab = ((bucketSumB[key] ?: 0L) / count).toInt().coerceIn(0, 255)
+                Triple(ar, ag, ab)
+            }
+
+        val bgPalette = if (topBuckets.isNotEmpty()) {
+            topBuckets
+        } else {
+            val c = pixels[0]
+            listOf(Triple((c ushr 16) and 0xFF, (c ushr 8) and 0xFF, c and 0xFF))
+        }
+        val dominantBg = bgPalette.first()
+
+        fun colorDistRgb(r1: Int, g1: Int, b1: Int, r2: Int, g2: Int, b2: Int): Float {
             val dr = r1 - r2
             val dg = g1 - g2
             val db = b1 - b2
-            // Weighted perceptual distance (max ~765)
-            return kotlin.math.sqrt((2.0 * dr * dr + 4.0 * dg * dg + 3.0 * db * db)).toFloat() / 765f
+            // Redmean perceptual distance normalized to [0..1]
+            val rMean = (r1 + r2) * 0.5
+            val distSq = (2.0 + rMean / 256.0) * dr * dr + 4.0 * dg * dg + (2.0 + (255.0 - rMean) / 256.0) * db * db
+            return (kotlin.math.sqrt(distSq) / 765.0).toFloat()
         }
 
-        val threshold = sensitivity.coerceIn(0.06f, 0.72f)
-        val featherRange = (threshold * 0.45f).coerceAtLeast(0.04f)
-        val visited = BooleanArray(w * h)
-        val bgMask = ByteArray(w * h) // 0 = keep, 1 = transparent, 2 = feather
-        val queue = IntArray(w * h)
+        fun minDistAndMatch(pixel: Int): Pair<Float, Triple<Int, Int, Int>> {
+            val a = (pixel ushr 24) and 0xFF
+            if (a < 16) return 0f to dominantBg
+            val r = (pixel ushr 16) and 0xFF
+            val g = (pixel ushr 8) and 0xFF
+            val b = pixel and 0xFF
+            var best = 1f
+            var bestCol = dominantBg
+            for (cand in bgPalette) {
+                val d = colorDistRgb(r, g, b, cand.first, cand.second, cand.third)
+                if (d < best) {
+                    best = d
+                    bestCol = cand
+                }
+            }
+            return best to bestCol
+        }
+
+        val threshold = sensitivity.coerceIn(0.06f, 0.65f)
+        val featherRange = (threshold * 0.42f).coerceIn(0.03f, 0.16f)
+        val strictHoleThreshold = (threshold * 0.55f).coerceIn(0.03f, 0.24f)
+
+        val visited = BooleanArray(total)
+        val bgMask = ByteArray(total) // 0 = foreground, 1 = transparent bg, 2 = feathered edge
+        val distCache = FloatArray(total) { 1f }
+        val queue = IntArray(total)
         var head = 0
         var tail = 0
 
-        fun minDistToSamples(pixel: Int): Float {
-            var best = 1f
-            for (s in cornerColors) {
-                val d = colorDist(pixel, s)
-                if (d < best) best = d
-            }
-            return best
-        }
-
-        // Seed BFS flood-fill from image borders where pixels resemble corner background
+        // 2. Flood-fill inward from every border pixel matching dominant background clusters
         fun seed(px: Int, py: Int) {
             val idx = py * w + px
             if (visited[idx]) return
-            if (minDistToSamples(pixels[idx]) <= threshold) {
+            val (d, _) = minDistAndMatch(pixels[idx])
+            distCache[idx] = d
+            if (d <= threshold) {
                 visited[idx] = true
                 bgMask[idx] = 1
                 queue[tail++] = idx
@@ -220,7 +277,8 @@ object ImageStorageHelper {
 
         fun visitNeighbor(n: Int) {
             if (visited[n]) return
-            val d = minDistToSamples(pixels[n])
+            val (d, _) = minDistAndMatch(pixels[n])
+            distCache[n] = d
             if (d <= threshold) {
                 visited[n] = true
                 bgMask[n] = 1
@@ -241,20 +299,69 @@ object ImageStorageHelper {
             if (cy < h - 1) visitNeighbor(cur + w)
         }
 
-        for (i in pixels.indices) {
-            when (bgMask[i].toInt()) {
-                1 -> pixels[i] = pixels[i] and 0x00FFFFFF
-                2 -> {
-                    val d = minDistToSamples(pixels[i])
-                    val alphaFrac = ((d - threshold) / featherRange).coerceIn(0f, 1f)
-                    val newAlpha = (alphaFrac * 255f).toInt()
-                    pixels[i] = (newAlpha shl 24) or (pixels[i] and 0x00FFFFFF)
+        // 3. Gently remove obvious enclosed background pockets (e.g. inside arms/loops)
+        //    that closely match the dominant border background color.
+        for (i in 0 until total) {
+            if (bgMask[i].toInt() == 0) {
+                val p = pixels[i]
+                val r = (p ushr 16) and 0xFF
+                val g = (p ushr 8) and 0xFF
+                val b = p and 0xFF
+                val dDom = colorDistRgb(r, g, b, dominantBg.first, dominantBg.second, dominantBg.third)
+                if (dDom <= strictHoleThreshold) {
+                    bgMask[i] = 1
+                    distCache[i] = dDom
+                }
+            }
+        }
+
+        // 4. Smooth 1px edge softening & background color despill to remove ugly white/color halos
+        val outPixels = pixels.copyOf()
+        for (py in 0 until h) {
+            val rowOff = py * w
+            for (px in 0 until w) {
+                val idx = rowOff + px
+                when (bgMask[idx].toInt()) {
+                    1 -> outPixels[idx] = pixels[idx] and 0x00FFFFFF
+                    2 -> {
+                        val (d, bgCol) = minDistAndMatch(pixels[idx])
+                        val alphaFrac = ((d - threshold) / featherRange).coerceIn(0f, 1f)
+                        val newAlpha = (alphaFrac * 255f).toInt().coerceIn(0, 255)
+                        val p = pixels[idx]
+                        val r = (p ushr 16) and 0xFF
+                        val g = (p ushr 8) and 0xFF
+                        val b = p and 0xFF
+                        // Subtle despill away from matched background color on edge pixels
+                        val invA = if (alphaFrac > 0.25f) 1f / alphaFrac else 4f
+                        val dr = ((r - bgCol.first * (1f - alphaFrac)) * invA).toInt().coerceIn(0, 255)
+                        val dg = ((g - bgCol.second * (1f - alphaFrac)) * invA).toInt().coerceIn(0, 255)
+                        val db = ((b - bgCol.third * (1f - alphaFrac)) * invA).toInt().coerceIn(0, 255)
+                        val mix = 0.55f
+                        val fr = (r * (1f - mix) + dr * mix).toInt().coerceIn(0, 255)
+                        val fg = (g * (1f - mix) + dg * mix).toInt().coerceIn(0, 255)
+                        val fb = (b * (1f - mix) + db * mix).toInt().coerceIn(0, 255)
+                        outPixels[idx] = (newAlpha shl 24) or (fr shl 16) or (fg shl 8) or fb
+                    }
+                    else -> {
+                        // Softly erode hard jagged 1px border touching transparent pixels
+                        var bgNeighbors = 0
+                        if (px > 0 && bgMask[idx - 1].toInt() == 1) bgNeighbors++
+                        if (px < w - 1 && bgMask[idx + 1].toInt() == 1) bgNeighbors++
+                        if (py > 0 && bgMask[idx - w].toInt() == 1) bgNeighbors++
+                        if (py < h - 1 && bgMask[idx + w].toInt() == 1) bgNeighbors++
+                        if (bgNeighbors >= 3) {
+                            val p = pixels[idx]
+                            val a = ((p ushr 24) and 0xFF)
+                            val softened = (a * 0.35f).toInt().coerceIn(0, 255)
+                            outPixels[idx] = (softened shl 24) or (p and 0x00FFFFFF)
+                        }
+                    }
                 }
             }
         }
 
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        out.setPixels(outPixels, 0, w, 0, 0, w, h)
         if (working != source) working.recycle()
         return out
     }

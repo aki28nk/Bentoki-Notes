@@ -170,6 +170,21 @@ object UiSoundPlayer {
         }
     }
 
+    fun playLikePop() {
+        if (!enabled) return
+        soundScope.launch {
+            playNotes(
+                notes = listOf(
+                    698.46f to 52,  // F5 quick pop
+                    1046.50f to 62, // C6 sparkle
+                    1318.51f to 110 // E6 shimmer
+                ),
+                gapMs = 10,
+                gain = 0.20f
+            )
+        }
+    }
+
     fun playTrashCrumple(context: Context) {
         if (!enabled) return
         soundScope.launch {

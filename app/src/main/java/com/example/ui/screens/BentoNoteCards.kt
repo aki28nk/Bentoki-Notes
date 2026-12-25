@@ -5,7 +5,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,14 +46,18 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -64,13 +70,17 @@ import coil.compose.AsyncImage
 import com.example.data.NoteDocument
 import com.example.ui.components.RelativeTimeLabel
 import com.example.ui.theme.CoralCompletedText
+import com.example.ui.theme.SolarYellow
 import com.example.ui.theme.contrastingInk
 import com.example.ui.theme.contrastingMutedInk
 import com.example.ui.theme.isDarkSurface
 import com.example.ui.theme.parseHexColor
 import com.example.util.ImageStorageHelper
 import com.example.util.LocalHaptics
+import com.example.util.UiSoundPlayer
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -536,45 +546,80 @@ private fun HeartBadgeButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val popScale = remember { Animatable(1f) }
+    val burstProgress = remember { Animatable(0f) }
+    var showBurst by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.82f else 1f,
         animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
         label = "heart_press_scale"
     )
     LaunchedEffect(favorite) {
-        popScale.snapTo(if (favorite) 1.38f else 0.84f)
-        popScale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium))
+        popScale.snapTo(if (favorite) 1.45f else 0.84f)
+        popScale.animateTo(1f, spring(dampingRatio = 0.40f, stiffness = Spring.StiffnessMedium))
+        if (favorite) {
+            showBurst = true
+            burstProgress.snapTo(0f)
+            burstProgress.animateTo(1f, tween(480))
+            showBurst = false
+        }
     }
 
     Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .size(32.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.22f))
-            .border(BorderStroke(1.dp, ink.copy(alpha = 0.22f)), CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(bounded = true),
-                onClick = onClick
-            ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            contentDescription = if (favorite) "Unfavorite" else "Favorite",
-            tint = if (favorite) ink else ink.copy(alpha = 0.85f),
-            modifier = Modifier
-                .size(15.dp)
-                .graphicsLayer {
-                    scaleX = popScale.value
-                    scaleY = popScale.value
+        if (showBurst) {
+            Canvas(modifier = Modifier.size(56.dp)) {
+                val p = burstProgress.value
+                val radius = (size.minDimension * 0.46f) * p
+                val alpha = (1f - p).coerceIn(0f, 1f)
+                val colors = listOf(Color(0xFFFF4D6D), SolarYellow, Color(0xFFFF85A1), Color(0xFFFB7185))
+                for (i in 0 until 8) {
+                    val ang = Math.toRadians(i * 45.0)
+                    val cx = center.x + (cos(ang) * radius).toFloat()
+                    val cy = center.y + (sin(ang) * radius).toFloat()
+                    drawCircle(
+                        color = colors[i % colors.size].copy(alpha = alpha),
+                        radius = (3.4.dp.toPx() * (1f - p * 0.45f)).coerceAtLeast(1f),
+                        center = Offset(cx, cy)
+                    )
                 }
-        )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(if (favorite) Color(0xFFFF4D6D).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f))
+                .border(BorderStroke(1.dp, if (favorite) Color(0xFFFF4D6D).copy(alpha = 0.55f) else ink.copy(alpha = 0.22f)), CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(bounded = true),
+                    onClick = {
+                        if (!favorite) {
+                            UiSoundPlayer.playLikePop()
+                        }
+                        onClick()
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = if (favorite) "Unfavorite" else "Favorite",
+                tint = if (favorite) Color(0xFFFF4D6D) else ink.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .size(15.dp)
+                    .graphicsLayer {
+                        scaleX = popScale.value
+                        scaleY = popScale.value
+                    }
+            )
+        }
     }
 }
 

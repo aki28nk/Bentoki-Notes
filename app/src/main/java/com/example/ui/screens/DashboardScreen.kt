@@ -25,8 +25,12 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -79,6 +83,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +102,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -170,10 +178,30 @@ fun DashboardScreen(
     onCreateFolderWithNotes: (Set<String>, String) -> Unit = { _, _ -> },
     onDeleteMultipleNotes: (Set<String>) -> Unit = {},
     onShareMultipleNotes: (List<NoteDocument>) -> Unit = {},
+    onOpenAiChat: () -> Unit = {},
+    onCreateSharedNote: () -> Unit = {},
+    onShareExistingNote: (NoteDocument) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
     val isDark = preferences.darkTheme
+    val context = LocalContext.current
+    val view = LocalView.current
+    SideEffect {
+        var ctx: Context? = context
+        var win: android.view.Window? = null
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) {
+                win = ctx.window
+                break
+            }
+            ctx = ctx.baseContext
+        }
+        val window = win ?: (ctx as? Activity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = !isDark
+        controller.isAppearanceLightNavigationBars = !isDark
+    }
     val canvasBg = if (isDark) ObsidianCanvas else LightCanvas
     val surfaceBg = if (isDark) ObsidianElevated else LightElevated
     val borderCol = if (isDark) ObsidianBorder else LightBorder
@@ -328,9 +356,27 @@ fun DashboardScreen(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // AI Notes Chatbot button
+                    CircleIconActionButton(
+                        icon = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Ask AI about your notes",
+                        onClick = {
+                            haptics.tap()
+                            onOpenAiChat()
+                        },
+                        containerColor = if (isDark) Color(0x8C232329) else Color(0xCCFFFFFF),
+                        iconColor = SolarYellow,
+                        borderColor = SolarYellow.copy(alpha = 0.45f),
+                        visualSize = 44.dp,
+                        iconSize = 20.dp,
+                        useGlass = true,
+                        iconAnimStyle = IconAnimStyle.PULSE,
+                        testTag = "dashboard_ai_chat_button"
+                    )
+
                     // Compact simple frosted glass Social button
                     CircleIconActionButton(
                         icon = Icons.Rounded.Group,
@@ -340,7 +386,7 @@ fun DashboardScreen(
                             onOpenSocialMenu()
                         },
                         containerColor = if (isDark) Color(0x8C232329) else Color(0xCCFFFFFF),
-                        iconColor = SolarYellow,
+                        iconColor = SkyBlue,
                         borderColor = if (isDark) Color(0x38FFFFFF) else Color(0x28000000),
                         visualSize = 44.dp,
                         iconSize = 20.dp,
@@ -641,66 +687,60 @@ fun DashboardScreen(
                             }
                         }
                     } else if (preferences.gridView) {
-                        val bentoRows = remember(filteredNotes) { buildBentoRows(filteredNotes) }
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(bentoRows, key = { it.key }) { row ->
-                                when (row) {
-                                    is BentoRow.FullCollection -> {
-                                        val count = allNotes.count { it.parentCollectionId == row.note.id }
-                                        CollectionBannerCard(
-                                            note = row.note,
-                                            itemCount = count,
-                                            onOpen = { onOpenCollection(row.note.id) },
-                                            onToggleFavorite = { onToggleFavorite(row.note) },
-                                            onDeleteSnap = { onDeleteNoteWithSnap(row.note) },
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = row.note.id in selectedIds,
-                                            onToggleSelect = {
-                                                selectedIds = if (row.note.id in selectedIds) selectedIds - row.note.id else selectedIds + row.note.id
-                                            },
-                                            onEnterSelection = { selectedIds = selectedIds + row.note.id }
-                                        )
-                                    }
-                                    is BentoRow.Pair -> {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            BentoNoteCard(
-                                                note = row.left,
-                                                onOpen = { onOpenNote(row.left.id) },
-                                                onToggleFavorite = { onToggleFavorite(row.left) },
-                                                onToggleChecklistItem = { onToggleChecklistItem(row.left, it) },
-                                                onDeleteSnap = { onDeleteNoteWithSnap(row.left) },
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val columns = when {
+                                maxWidth >= 960.dp -> 4
+                                maxWidth >= 600.dp -> 3
+                                else -> 2
+                            }
+                            val bentoRows = remember(filteredNotes, columns) { buildBentoRows(filteredNotes, columns) }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(bentoRows, key = { it.key }) { row ->
+                                    when (row) {
+                                        is BentoRow.FullCollection -> {
+                                            val count = allNotes.count { it.parentCollectionId == row.note.id }
+                                            CollectionBannerCard(
+                                                note = row.note,
+                                                itemCount = count,
+                                                onOpen = { onOpenCollection(row.note.id) },
+                                                onToggleFavorite = { onToggleFavorite(row.note) },
+                                                onDeleteSnap = { onDeleteNoteWithSnap(row.note) },
                                                 isSelectionMode = isSelectionMode,
-                                                isSelected = row.left.id in selectedIds,
+                                                isSelected = row.note.id in selectedIds,
                                                 onToggleSelect = {
-                                                    selectedIds = if (row.left.id in selectedIds) selectedIds - row.left.id else selectedIds + row.left.id
+                                                    selectedIds = if (row.note.id in selectedIds) selectedIds - row.note.id else selectedIds + row.note.id
                                                 },
-                                                onEnterSelection = { selectedIds = selectedIds + row.left.id },
-                                                modifier = Modifier.weight(1f)
+                                                onEnterSelection = { selectedIds = selectedIds + row.note.id }
                                             )
-                                            if (row.right != null) {
-                                                BentoNoteCard(
-                                                    note = row.right,
-                                                    onOpen = { onOpenNote(row.right.id) },
-                                                    onToggleFavorite = { onToggleFavorite(row.right) },
-                                                    onToggleChecklistItem = { onToggleChecklistItem(row.right, it) },
-                                                    onDeleteSnap = { onDeleteNoteWithSnap(row.right) },
-                                                    isSelectionMode = isSelectionMode,
-                                                    isSelected = row.right.id in selectedIds,
-                                                    onToggleSelect = {
-                                                        selectedIds = if (row.right.id in selectedIds) selectedIds - row.right.id else selectedIds + row.right.id
-                                                    },
-                                                    onEnterSelection = { selectedIds = selectedIds + row.right.id },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            } else {
-                                                Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                        is BentoRow.Group -> {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                row.items.forEach { cardNote ->
+                                                    BentoNoteCard(
+                                                        note = cardNote,
+                                                        onOpen = { onOpenNote(cardNote.id) },
+                                                        onToggleFavorite = { onToggleFavorite(cardNote) },
+                                                        onToggleChecklistItem = { onToggleChecklistItem(cardNote, it) },
+                                                        onDeleteSnap = { onDeleteNoteWithSnap(cardNote) },
+                                                        isSelectionMode = isSelectionMode,
+                                                        isSelected = cardNote.id in selectedIds,
+                                                        onToggleSelect = {
+                                                            selectedIds = if (cardNote.id in selectedIds) selectedIds - cardNote.id else selectedIds + cardNote.id
+                                                        },
+                                                        onEnterSelection = { selectedIds = selectedIds + cardNote.id },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                                repeat((columns - row.items.size).coerceAtLeast(0)) {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
                                             }
                                         }
                                     }
@@ -782,12 +822,18 @@ fun DashboardScreen(
                 shadowElevation = 8.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     CreateQuickChip("Note", Icons.Rounded.Add, WarmCream, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote("text", "#F5EED8", emptyList())
+                    }
+                    CreateQuickChip("Shared", Icons.Rounded.Group, SkyBlue, onCanvas) {
+                        showCreatePicker = false
+                        onCreateSharedNote()
                     }
                     CreateQuickChip("To-do", Icons.Rounded.Checklist, CoralTerracotta, onCanvas) {
                         showCreatePicker = false
@@ -868,12 +914,16 @@ fun DashboardScreen(
                     )
                     AnimatedIconButton(
                         icon = Icons.Rounded.Share,
-                        contentDescription = "Share selected",
+                        contentDescription = if (selectedIds.size == 1) "Make note shared" else "Share selected",
                         tint = SkyBlue,
                         onClick = {
                             haptics.tap()
                             val chosen = allNotes.filter { it.id in selectedIds }
-                            onShareMultipleNotes(chosen)
+                            if (chosen.size == 1 && chosen.first().noteType != "collection") {
+                                onShareExistingNote(chosen.first())
+                            } else {
+                                onShareMultipleNotes(chosen)
+                            }
                             selectedIds = emptySet()
                         },
                         modifier = Modifier.testTag("multiselect_share")
@@ -1327,11 +1377,12 @@ private fun DrawerActionRow(
 }
 
 private sealed class BentoRow(val key: String) {
-    data class Pair(val left: NoteDocument, val right: NoteDocument?) : BentoRow("pair_${left.id}_${right?.id ?: "none"}")
+    data class Group(val items: List<NoteDocument>) : BentoRow("grp_${items.joinToString("_") { it.id }}")
     data class FullCollection(val note: NoteDocument) : BentoRow("col_${note.id}")
 }
 
-private fun buildBentoRows(notes: List<NoteDocument>): List<BentoRow> {
+private fun buildBentoRows(notes: List<NoteDocument>, columns: Int = 2): List<BentoRow> {
+    val safeCols = columns.coerceAtLeast(1)
     val rows = mutableListOf<BentoRow>()
     val normals = notes.filter { it.noteType != "collection" }
     val collections = notes.filter { it.noteType == "collection" }
@@ -1340,9 +1391,9 @@ private fun buildBentoRows(notes: List<NoteDocument>): List<BentoRow> {
     var cIdx = 0
     while (nIdx < normals.size || cIdx < collections.size) {
         if (nIdx < normals.size) {
-            val left = normals[nIdx++]
-            val right = if (nIdx < normals.size) normals[nIdx++] else null
-            rows.add(BentoRow.Pair(left, right))
+            val slice = normals.subList(nIdx, (nIdx + safeCols).coerceAtMost(normals.size))
+            rows.add(BentoRow.Group(slice))
+            nIdx += slice.size
         }
         if (cIdx < collections.size) {
             rows.add(BentoRow.FullCollection(collections[cIdx++]))

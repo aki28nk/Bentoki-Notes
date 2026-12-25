@@ -90,7 +90,7 @@ fun ImageCropDialog(
     var rotationDeg by remember { mutableFloatStateOf(0f) }
     var preset by remember { mutableStateOf("Full") }
     var removeBg by remember { mutableStateOf(false) }
-    var bgSensitivity by remember { mutableFloatStateOf(0.28f) }
+    var bgSensitivity by remember { mutableFloatStateOf(0.24f) }
     var cutoutPreview by remember { mutableStateOf<Bitmap?>(null) }
     var isProcessingPreview by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
@@ -101,7 +101,7 @@ fun ImageCropDialog(
         label = "img_crop_rotation"
     )
 
-    // Live cutout preview whenever Remove BG or sensitivity changes
+    // Live cutout preview whenever Remove BG, sensitivity, or rotation changes
     LaunchedEffect(sourceRef, removeBg, bgSensitivity) {
         if (!removeBg) {
             cutoutPreview = null
@@ -109,7 +109,7 @@ fun ImageCropDialog(
             return@LaunchedEffect
         }
         isProcessingPreview = true
-        delay(120)
+        delay(140)
         val result = withContext(Dispatchers.IO) {
             try {
                 val loaded = ImageStorageHelper.loadBitmap(context, sourceRef, maxSide = 960) ?: return@withContext null
@@ -276,7 +276,7 @@ fun ImageCropDialog(
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "Cutoff PNG with feathered edges",
+                                        text = "Smart border cutout PNG with edge despill",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color(0xFFB0B0BA)
                                     )

@@ -70,13 +70,22 @@ data class ChecklistItem(
 
 @Keep
 @IgnoreExtraProperties
+data class TextFontSpan(
+    val start: Int = 0,
+    val end: Int = 0,
+    val fontStyle: String = "sans"
+)
+
+@Keep
+@IgnoreExtraProperties
 data class NoteBlock(
     val id: String = UUID.randomUUID().toString(),
     val type: String = "paragraph", // paragraph, heading, quote, divider, image, image_slide, voice, reminder, timer
     val text: String = "",
     val bold: Boolean = false,
     val italic: Boolean = false,
-    val fontStyle: String = "sans", // sans, serif, mono
+    val fontStyle: String = "sans", // sans, serif, mono, or bentoki font key
+    val fontSpans: List<TextFontSpan> = emptyList(),
     val fontSize: Int = 16,
     val align: String = "left", // left, center, justify
     val textColorHex: String = "",
@@ -232,6 +241,7 @@ fun NoteBlock.toFirestoreMap(): Map<String, Any> = mapOf(
     "bold" to bold,
     "italic" to italic,
     "fontStyle" to fontStyle,
+    "fontSpans" to fontSpans.take(100).map { mapOf("start" to it.start, "end" to it.end, "fontStyle" to it.fontStyle) },
     "fontSize" to fontSize,
     "align" to align,
     "textColorHex" to textColorHex,

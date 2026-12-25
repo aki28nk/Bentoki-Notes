@@ -13,6 +13,7 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 private const val TAG = "MoonshipAI"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -57,6 +60,13 @@ data class BuiltNoteDraft(
     val paragraphs: List<String>,
     val checklistItems: List<String>,
     val stickyNote: String
+)
+
+data class NotesChatMessage(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val isUser: Boolean,
+    val text: String,
+    val isError: Boolean = false
 )
 
 class AiRepository {
@@ -446,5 +456,107 @@ class AiRepository {
     } catch (e: Exception) {
         Log.e(TAG, "AI note build failed", e)
         Result.failure(friendlyAiError(e, "AI Note Builder"))
+    }
+
+    suspend fun chatWithNotes(
+        history: List<NotesChatMessage>,
+        question: String,
+        notes: List<NoteDocument>,
+        onPartial: (String) -> Unit
+    ): Result<String> = try {
+        ensureFirebaseReady()
+        val cleanQuestion = question.trim()
+        require(cleanQuestion.isNotEmpty()) { "Ask a question about your notes." }
+
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val activeNotes = notes.filter { !it.isTrashed() && it.noteType != "collection" }.take(60)
+        val notesDigest = if (activeNotes.isEmpty()) {
+            "(The user has no notes yet.)"
+        } else {
+            activeNotes.joinToString("\n\n") { n ->
+                val dateStr = n.updatedAt?.toDate()?.let { dateFmt.format(it) } ?: "unknown"
+                val flags = buildList {
+                    if (n.pinned) add("pinned")
+                    if (n.important) add("important")
+                    if (n.favorite) add("favorite")
+                    if (n.isSharedWithOthers()) add("shared(${n.memberUids.size})")
+                }.joinToString(", ")
+                val body = buildString {
+                    if (!n.aiSummary.isNullOrBlank()) appendLine("Summary: ${n.aiSummary}")
+                    n.checklistItems.take(25).forEach { item ->
+                        appendLine("- [${if (item.done) "x" else " "}] ${item.text}")
+                    }
+                    n.blocks.take(20).forEach { b ->
+                        val t = b.text.ifBlank { b.transcript }.trim()
+                        if (t.isNotEmpty()) appendLine(t.take(360))
+                    }
+                }.trim().take(900)
+                "NOTE: \"${n.title.ifBlank { "Untitled" }}\" (type=${n.noteType}, updated=$dateStr" +
+                    (if (flags.isNotBlank()) ", flags=$flags" else "") +
+                    (if (!n.categoryId.isNullOrBlank()) ", category=${n.categoryId}" else "") +
+                    ")\n${body.ifBlank { "(empty body)" }}"
+            }.take(24_000)
+        }
+
+        val systemInstructionText = """
+            You are Bentoki Notes Assistant, a concise, friendly personal assistant that answers the user's questions
+            strictly using their real Bentoki Notes data provided below.
+            Always cite exact note titles in quotes when referencing information.
+            If the answer is not found in their notes, say so clearly and briefly without inventing facts.
+            Keep answers crisp, well-structured, and easy to scan on a phone screen.
+
+            USER NOTES DATA (${activeNotes.size} notes):
+            $notesDigest
+        """.trimIndent()
+
+        val priorContents = history
+            .filter { !it.isError && it.text.isNotBlank() }
+            .takeLast(10)
+            .map { msg ->
+                content(role = if (msg.isUser) "user" else "model") {
+                    text(msg.text.take(2000))
+                }
+            }
+
+        val primaryChatModel = Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            },
+            systemInstruction = content { text(systemInstructionText) }
+        )
+        val fallbackChatModel = Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+            },
+            systemInstruction = content { text(systemInstructionText) }
+        )
+
+        val fullReply = runWithFallback(primaryChatModel, fallbackChatModel) { model ->
+            val chat = model.startChat(history = priorContents)
+            val sb = StringBuilder()
+            chat.sendMessageStream(cleanQuestion).collect { chunk ->
+                val piece = chunk.text
+                if (!piece.isNullOrEmpty()) {
+                    sb.append(piece)
+                    onPartial(sb.toString())
+                }
+            }
+            sb.toString().trim()
+        }
+
+        if (fullReply.isNotBlank()) Result.success(fullReply)
+        else Result.failure(IllegalStateException("AI returned an empty answer. Please try rephrasing."))
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "Notes chat timed out", e)
+        Result.failure(Exception("AI assistant timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Notes chat failed", e)
+        Result.failure(friendlyAiError(e, "Notes AI"))
     }
 }

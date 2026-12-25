@@ -355,6 +355,82 @@ class MoonshipRepository(
         Result.failure(e)
     }
 
+    suspend fun createSharedNoteGroup(
+        title: String,
+        colorTheme: String,
+        collaborators: List<UsernameEntry>,
+        role: String,
+        ownerProfile: UserProfile?
+    ): Result<String> = try {
+        val uid = requireUserId()
+        val cleanTargets = collaborators
+            .filter { it.userId.isNotBlank() && it.userId != uid }
+            .distinctBy { it.userId }
+            .take(24)
+        require(cleanTargets.isNotEmpty()) {
+            "Choose at least one friend to share this note with."
+        }
+        val cleanRole = if (role == "viewer") "viewer" else "editor"
+        val docRef = db.collection("notes").document()
+        val memberUids = (listOf(uid) + cleanTargets.map { it.userId }).distinct().take(25)
+        val editorUids = if (cleanRole == "editor") memberUids else listOf(uid)
+        val viewerUids = if (cleanRole == "viewer") cleanTargets.map { it.userId } else emptyList()
+
+        val ownerSummary = CollaboratorSummary(
+            uid = uid,
+            displayName = ownerProfile?.displayName?.ifBlank { auth.currentUser?.displayName ?: "Owner" }
+                ?: (auth.currentUser?.displayName ?: "Owner"),
+            username = ownerProfile?.username ?: "",
+            photoUrl = ownerProfile?.photoUrl?.ifBlank { auth.currentUser?.photoUrl?.toString() ?: "" }
+                ?: (auth.currentUser?.photoUrl?.toString() ?: ""),
+            role = "editor"
+        )
+        val targetSummaries = cleanTargets.map { c ->
+            CollaboratorSummary(
+                uid = c.userId,
+                displayName = c.displayName.ifBlank { "@${c.username}" },
+                username = c.username,
+                photoUrl = c.photoUrl,
+                role = cleanRole
+            )
+        }
+        val defaultTitle = if (cleanTargets.size == 1) {
+            "Shared with @${cleanTargets.first().username}"
+        } else {
+            "Group Note (${cleanTargets.size + 1})"
+        }
+
+        val payload = mapOf(
+            "ownerId" to uid,
+            "memberUids" to memberUids,
+            "editorUids" to editorUids,
+            "viewerUids" to viewerUids,
+            "collaboratorProfiles" to (listOf(ownerSummary) + targetSummaries).take(25).map { it.toFirestoreMap() },
+            "title" to title.trim().take(200).ifBlank { defaultTitle },
+            "noteType" to "text",
+            "paperStyle" to "default",
+            "colorTheme" to colorTheme.take(16).ifBlank { "#F5EED8" },
+            "favorite" to false,
+            "important" to false,
+            "pinned" to false,
+            "slidePagesEnabled" to false,
+            "pageCount" to 1,
+            "blocks" to emptyList<Map<String, Any>>(),
+            "checklistItems" to emptyList<Map<String, Any>>(),
+            "strokes" to emptyList<Map<String, Any>>(),
+            "shapes" to emptyList<Map<String, Any>>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        docRef.set(payload).await()
+        Result.success(docRef.id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "notes")
+        Result.failure(e)
+    }
+
     // --- Categories ---
 
     suspend fun createCategory(name: String, emoji: String, colorHex: String, aiGenerated: Boolean = false): Result<String> = try {
@@ -632,10 +708,18 @@ class MoonshipRepository(
 
     // --- Social Collaboration & Share Links ---
 
-    suspend fun addCollaborator(note: NoteDocument, user: UsernameEntry, role: String): Result<Unit> = try {
+    suspend fun addCollaborator(
+        note: NoteDocument,
+        user: UsernameEntry,
+        role: String,
+        ownerProfile: UserProfile? = null
+    ): Result<Unit> = try {
         val uid = requireUserId()
         check(note.ownerId == uid) { "Only the owner can invite collaborators" }
         require(role == "editor" || role == "viewer") { "Invalid role" }
+        require(note.memberUids.size < 25 || user.userId in note.memberUids) {
+            "Maximum 25 members per shared note."
+        }
 
         val updatedMembers = (note.memberUids + user.userId).distinct().take(25)
         val updatedEditors = if (role == "editor") {
@@ -648,7 +732,21 @@ class MoonshipRepository(
         } else {
             note.viewerUids.filter { it != user.userId }
         }
-        val updatedProfiles = (note.collaboratorProfiles.filter { it.uid != user.userId } +
+        val baseProfiles = if (note.collaboratorProfiles.any { it.uid == uid }) {
+            note.collaboratorProfiles
+        } else {
+            val ownerSummary = CollaboratorSummary(
+                uid = uid,
+                displayName = ownerProfile?.displayName?.ifBlank { auth.currentUser?.displayName ?: "Owner" }
+                    ?: (auth.currentUser?.displayName ?: "Owner"),
+                username = ownerProfile?.username ?: "",
+                photoUrl = ownerProfile?.photoUrl?.ifBlank { auth.currentUser?.photoUrl?.toString() ?: "" }
+                    ?: (auth.currentUser?.photoUrl?.toString() ?: ""),
+                role = "editor"
+            )
+            listOf(ownerSummary) + note.collaboratorProfiles
+        }
+        val updatedProfiles = (baseProfiles.filter { it.uid != user.userId } +
             CollaboratorSummary(
                 uid = user.userId,
                 displayName = user.displayName,
