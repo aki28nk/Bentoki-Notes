@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.SolarYellow
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -122,78 +123,51 @@ fun PencilKitFloatingDock(
     onToggleBrushPanel: () -> Unit,
     onToggleShapePicker: () -> Unit,
     onDone: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isDark: Boolean = false,
+    brushSizePx: Float = 8f,
+    brushOpacity: Float = 0.92f,
+    onSizeChange: (Float) -> Unit = {},
+    onOpacityChange: (Float) -> Unit = {},
+    onClearPageStrokes: (() -> Unit)? = null
 ) {
     val activeToolSpec = ALL_SKETCH_TOOLS.firstOrNull {
         if (showRuler && selectedTip == "ruler") it.id == "ruler" else it.id == selectedTip
     }
+    val isEraser = selectedTip == "eraser"
+    val undoSpin = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    val redoSpin = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val panelInk = if (isDark) Color.White else Color(0xFF141416)
+    val panelMuted = if (isDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Floating pop-up pill naming the currently selected pen/pencil/brush
-        if (activeToolSpec != null) {
-            Surface(
-                shape = CircleShape,
-                color = Color(0xF0141418),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                shadowElevation = 8.dp,
-                modifier = Modifier.testTag("selected_tool_popup_label")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (activeToolSpec.id == "eraser") Color(0xFFF18D8D) else brushColor)
-                    )
-                    Text(
-                        text = activeToolSpec.label,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
-                    )
-                }
-            }
-        }
-
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    18.dp,
-                    RoundedCornerShape(32.dp),
+                    if (isDark) 0.dp else 14.dp,
+                    RoundedCornerShape(24.dp),
                     ambientColor = Color.Black.copy(alpha = 0.22f),
-                    spotColor = Color.Black.copy(alpha = 0.18f)
+                    spotColor = Color.Black.copy(alpha = 0.16f)
                 ),
-            shape = RoundedCornerShape(32.dp),
-            color = Color(0xFCF8F8FA),
-            border = BorderStroke(1.dp, Color(0xFFE4E6EB))
+            shape = RoundedCornerShape(24.dp),
+            color = if (isDark) Color(0xF50A0A0D) else Color(0xFCF8F8FA),
+            border = BorderStroke(1.dp, if (isDark) Color(0xFF2A2A32) else Color(0xFFE4E6EB))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Subtle grab handle
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(36.dp)
-                        .height(3.5.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFD1D5DB))
-                )
-
-                // Top utility row: Undo/Redo • Quick Color Dots + Rainbow Wheel • Shapes / Options / Done
+                // Row 1: Undo/Redo • Tool chip • Quick Colors + Picker • Shapes • Close X
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -204,49 +178,79 @@ fun PencilKitFloatingDock(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            onClick = onUndo,
+                            onClick = {
+                                if (canUndo) {
+                                    scope.launch {
+                                        undoSpin.snapTo(0f)
+                                        undoSpin.animateTo(
+                                            targetValue = -360f,
+                                            animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow)
+                                        )
+                                        undoSpin.snapTo(0f)
+                                    }
+                                    onUndo()
+                                }
+                            },
                             enabled = canUndo,
                             shape = CircleShape,
-                            color = Color(0xFFEEEEF1),
-                            modifier = Modifier.size(36.dp).testTag("editor_draw_undo")
+                            color = if (isDark) Color(0xFF1F1F26) else Color(0xFFEEEEF1),
+                            modifier = Modifier.size(34.dp).testTag("editor_draw_undo")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.Undo,
                                     contentDescription = "Undo stroke",
-                                    tint = if (canUndo) Color(0xFF1F2937) else Color(0xFFB4B8C2),
-                                    modifier = Modifier.size(18.dp)
+                                    tint = if (canUndo) panelInk else (if (isDark) Color(0xFF555562) else Color(0xFFB4B8C2)),
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .graphicsLayer { rotationZ = undoSpin.value }
                                 )
                             }
                         }
                         Surface(
-                            onClick = onRedo,
+                            onClick = {
+                                if (canRedo) {
+                                    scope.launch {
+                                        redoSpin.snapTo(0f)
+                                        redoSpin.animateTo(
+                                            targetValue = 360f,
+                                            animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow)
+                                        )
+                                        redoSpin.snapTo(0f)
+                                    }
+                                    onRedo()
+                                }
+                            },
                             enabled = canRedo,
                             shape = CircleShape,
-                            color = Color(0xFFEEEEF1),
-                            modifier = Modifier.size(36.dp).testTag("editor_draw_redo")
+                            color = if (isDark) Color(0xFF1F1F26) else Color(0xFFEEEEF1),
+                            modifier = Modifier.size(34.dp).testTag("editor_draw_redo")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.Redo,
                                     contentDescription = "Redo stroke",
-                                    tint = if (canRedo) Color(0xFF1F2937) else Color(0xFFB4B8C2),
-                                    modifier = Modifier.size(18.dp)
+                                    tint = if (canRedo) panelInk else (if (isDark) Color(0xFF555562) else Color(0xFFB4B8C2)),
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .graphicsLayer { rotationZ = redoSpin.value }
                                 )
                             }
                         }
                     }
 
-                    // Inline quick color dots + Rainbow wheel
+                    // Compact quick color dots + Rainbow Color Picker
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         QUICK_DOCK_COLORS.forEach { col ->
+                            val displayCol = if (isDark && col == Color(0xFF0B0B0F)) Color.White else col
                             DockColorDot(
-                                color = col,
-                                selected = colorsClose(brushColor, col),
-                                onClick = { onSelectColor(col) }
+                                color = displayCol,
+                                selected = colorsClose(brushColor, displayCol),
+                                isDark = isDark,
+                                onClick = { onSelectColor(displayCol) }
                             )
                         }
                         Box(
@@ -267,13 +271,13 @@ fun PencilKitFloatingDock(
                                         )
                                     )
                                 )
-                                .border(1.dp, Color.White, CircleShape)
+                                .border(1.2.dp, Color.White, CircleShape)
                                 .clickable(onClick = onOpenColorWheel)
                                 .testTag("dock_color_wheel")
                         )
                     }
 
-                    // Shapes, Brush Options, Done
+                    // Shapes, Full Options & prominent Close button
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -281,110 +285,187 @@ fun PencilKitFloatingDock(
                         Surface(
                             onClick = onToggleShapePicker,
                             shape = CircleShape,
-                            color = if (showShapePicker) Color(0xFF141416) else Color(0xFFEEEEF1),
-                            modifier = Modifier.size(32.dp).testTag("dock_shapes_button")
+                            color = if (showShapePicker) {
+                                if (isDark) SolarYellow else Color(0xFF141416)
+                            } else {
+                                if (isDark) Color(0xFF1F1F26) else Color(0xFFEEEEF1)
+                            },
+                            modifier = Modifier.size(30.dp).testTag("dock_shapes_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Rounded.Category,
                                     contentDescription = "Shapes",
-                                    tint = if (showShapePicker) Color.White else Color(0xFF4B5563),
-                                    modifier = Modifier.size(16.dp)
+                                    tint = if (showShapePicker) {
+                                        if (isDark) Color(0xFF141416) else Color.White
+                                    } else {
+                                        panelMuted
+                                    },
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
                         Surface(
                             onClick = onToggleBrushPanel,
                             shape = CircleShape,
-                            color = if (showBrushPanel) Color(0xFF141416) else Color(0xFFEEEEF1),
-                            modifier = Modifier.size(32.dp).testTag("dock_options_button")
+                            color = if (showBrushPanel) {
+                                if (isDark) SolarYellow else Color(0xFF141416)
+                            } else {
+                                if (isDark) Color(0xFF1F1F26) else Color(0xFFEEEEF1)
+                            },
+                            modifier = Modifier.size(30.dp).testTag("dock_options_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Rounded.MoreHoriz,
-                                    contentDescription = "Brush size and opacity",
-                                    tint = if (showBrushPanel) Color.White else Color(0xFF4B5563),
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "More brush options",
+                                    tint = if (showBrushPanel) {
+                                        if (isDark) Color(0xFF141416) else Color.White
+                                    } else {
+                                        panelMuted
+                                    },
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
                         Surface(
                             onClick = onDone,
                             shape = CircleShape,
-                            color = Color(0xFF141416),
-                            modifier = Modifier.size(34.dp).testTag("editor_draw_done")
+                            color = CoralTerracotta,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(34.dp)
+                                .testTag("editor_draw_done")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Rounded.Close,
-                                    contentDescription = "Done drawing",
+                                    contentDescription = "Close draw menu",
                                     tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // Wide 2-row NON-scrolling tool palette: all pens, pencils, brushes & stamps visible at once!
-                val rowSplit = (ALL_SKETCH_TOOLS.size + 1) / 2
-                val toolRows = listOf(ALL_SKETCH_TOOLS.take(rowSplit), ALL_SKETCH_TOOLS.drop(rowSplit))
-                toolRows.forEach { toolsInRow ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(60.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        toolsInRow.forEach { tool ->
-                            val isRuler = tool.id == "ruler"
-                            val selected = if (isRuler) showRuler else selectedTip == tool.id
-                            val liftY by animateDpAsState(
-                                targetValue = if (selected) (-16).dp else 2.dp,
-                                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMediumLow),
-                                label = "dock_lift_${tool.id}"
-                            )
-                            val scale by animateFloatAsState(
-                                targetValue = if (selected) 1.22f else 0.94f,
-                                animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
-                                label = "dock_scale_${tool.id}"
-                            )
-                            val inkColorForTool = when {
-                                tool.id == "eraser" -> Color(0xFFF18D8D)
-                                tool.id == "highlighter" -> Color(0xFFFACC15)
-                                tool.id in setOf("color_pencil", "crayon", "pen", "fountain", "fineliner", "marker", "spray") && selected -> brushColor
-                                else -> Color(tool.accentHex)
-                            }
+                // Row 2: Compact SINGLE horizontal scrollable tool strip (much shorter!)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    ALL_SKETCH_TOOLS.forEach { tool ->
+                        val isRuler = tool.id == "ruler"
+                        val selected = if (isRuler) showRuler else selectedTip == tool.id
+                        val liftY by animateDpAsState(
+                            targetValue = if (selected) (-6).dp else 2.dp,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
+                            label = "dock_lift_${tool.id}"
+                        )
+                        val scale by animateFloatAsState(
+                            targetValue = if (selected) 1.12f else 0.92f,
+                            animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+                            label = "dock_scale_${tool.id}"
+                        )
+                        val inkColorForTool = when {
+                            tool.id == "eraser" -> Color(0xFFF18D8D)
+                            tool.id == "highlighter" -> Color(0xFFFACC15)
+                            tool.id in setOf("color_pencil", "crayon", "pen", "fountain", "fineliner", "marker", "spray") && selected -> brushColor
+                            else -> Color(tool.accentHex)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(38.dp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) Color(0x220A84FF) else Color.Transparent)
+                                .clickable {
+                                    if (isRuler) onToggleRuler() else onSelectTip(tool.id)
+                                }
+                                .testTag("sketch_tool_${tool.id}"),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) Color(0x180A84FF) else Color.Transparent)
-                                    .clickable {
-                                        if (isRuler) onToggleRuler() else onSelectTip(tool.id)
+                                    .offset(y = liftY)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
                                     }
-                                    .testTag("sketch_tool_${tool.id}"),
-                                contentAlignment = Alignment.BottomCenter
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .offset(y = liftY)
-                                        .graphicsLayer {
-                                            scaleX = scale
-                                            scaleY = scale
-                                        }
-                                ) {
-                                    RealisticVerticalInstrument(
-                                        tipId = tool.id,
-                                        inkColor = inkColorForTool,
-                                        isSelected = selected,
-                                        modifier = Modifier.width(28.dp).height(54.dp)
-                                    )
-                                }
+                                RealisticVerticalInstrument(
+                                    tipId = tool.id,
+                                    inkColor = inkColorForTool,
+                                    isSelected = selected,
+                                    modifier = Modifier.width(24.dp).height(44.dp)
+                                )
                             }
                         }
+                    }
+                }
+
+                // Row 3: Compact inline Size & Opacity/Intensity sliders right inside the dock
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${activeToolSpec?.label ?: "Pen"} · ${brushSizePx.toInt()}px",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = panelInk,
+                        maxLines = 1
+                    )
+                    Slider(
+                        value = brushSizePx,
+                        onValueChange = onSizeChange,
+                        valueRange = 2f..34f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = panelInk,
+                            activeTrackColor = if (isEraser) CoralTerracotta else if (isDark) SolarYellow else (brushColor.takeIf { it != Color.White } ?: Color(0xFF0A84FF)),
+                            inactiveTrackColor = if (isDark) Color(0xFF2C2C34) else Color(0xFFE5E7EB)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(24.dp)
+                            .testTag("dock_inline_size_slider")
+                    )
+                    Text(
+                        text = "${(brushOpacity * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isEraser) CoralTerracotta else panelMuted,
+                        maxLines = 1
+                    )
+                    Slider(
+                        value = brushOpacity,
+                        onValueChange = onOpacityChange,
+                        valueRange = 0.1f..1.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = panelInk,
+                            activeTrackColor = if (isEraser) CoralTerracotta else SolarYellow,
+                            inactiveTrackColor = if (isDark) Color(0xFF2C2C34) else Color(0xFFE5E7EB)
+                        ),
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(24.dp)
+                            .testTag("dock_inline_opacity_slider")
+                    )
+                    if (onClearPageStrokes != null) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CoralTerracotta,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onClearPageStrokes)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -401,6 +482,7 @@ private fun colorsClose(a: Color, b: Color): Boolean =
 private fun DockColorDot(
     color: Color,
     selected: Boolean,
+    isDark: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
@@ -410,13 +492,13 @@ private fun DockColorDot(
             .clip(CircleShape)
             .border(
                 width = if (selected) 2.dp else 0.dp,
-                color = if (selected) Color(0xFF141416) else Color.Transparent,
+                color = if (selected) (if (isDark) Color.White else Color(0xFF141416)) else Color.Transparent,
                 shape = CircleShape
             )
             .padding(if (selected) 2.dp else 0.dp)
             .clip(CircleShape)
             .background(color)
-            .border(0.5.dp, Color.Black.copy(alpha = 0.08f), CircleShape)
+            .border(0.5.dp, if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.08f), CircleShape)
             .clickable(onClick = onClick)
     )
 }
@@ -783,15 +865,18 @@ fun BrushControlPanel(
     onSizeChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onClearPageStrokes: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isDark: Boolean = false
 ) {
     val isEraser = brushTip == "eraser"
     val toolLabel = ALL_SKETCH_TOOLS.firstOrNull { it.id == brushTip }?.label ?: "Brush"
+    val panelInk = if (isDark) Color.White else Color(0xFF141416)
+    val panelMuted = if (isDark) Color(0xFFA1A1AA) else Color(0xFF4B5563)
     Surface(
         shape = RoundedCornerShape(30.dp),
-        color = Color(0xFCFFFFFF),
-        border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
-        shadowElevation = 12.dp,
+        color = if (isDark) Color(0xFF0A0A0D) else Color(0xFCFFFFFF),
+        border = BorderStroke(1.dp, if (isDark) Color(0xFF2A2A32) else Color(0xFFE5E7EB)),
+        shadowElevation = if (isDark) 0.dp else 12.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
@@ -809,7 +894,7 @@ fun BrushControlPanel(
                 Text(
                     text = toolLabel,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFF141416)
+                    color = panelInk
                 )
                 if (onClearPageStrokes != null) {
                     Text(
@@ -860,17 +945,17 @@ fun BrushControlPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Size", style = MaterialTheme.typography.labelLarge, color = Color(0xFF4B5563))
-                Text("${brushSizePx.toInt()} px", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color(0xFF141416))
+                Text("Size", style = MaterialTheme.typography.labelLarge, color = panelMuted)
+                Text("${brushSizePx.toInt()} px", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = panelInk)
             }
             Slider(
                 value = brushSizePx,
                 onValueChange = onSizeChange,
                 valueRange = 2f..34f,
                 colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFF141416),
-                    activeTrackColor = if (isEraser) CoralTerracotta else brushColor.takeIf { it != Color.White } ?: Color(0xFF0A84FF),
-                    inactiveTrackColor = Color(0xFFE5E7EB)
+                    thumbColor = panelInk,
+                    activeTrackColor = if (isEraser) CoralTerracotta else if (isDark) SolarYellow else (brushColor.takeIf { it != Color.White } ?: Color(0xFF0A84FF)),
+                    inactiveTrackColor = if (isDark) Color(0xFF2C2C34) else Color(0xFFE5E7EB)
                 ),
                 modifier = Modifier.fillMaxWidth().testTag("sketch_size_slider")
             )
@@ -884,12 +969,12 @@ fun BrushControlPanel(
                 Text(
                     if (isEraser) "Eraser Intensity" else "Opacity",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFF4B5563)
+                    color = panelMuted
                 )
                 Text(
                     "${(brushOpacity * 100).toInt()}%",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (isEraser) CoralTerracotta else Color(0xFF141416)
+                    color = if (isEraser) CoralTerracotta else panelInk
                 )
             }
             Slider(
@@ -897,9 +982,9 @@ fun BrushControlPanel(
                 onValueChange = onOpacityChange,
                 valueRange = 0.1f..1.0f,
                 colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFF141416),
+                    thumbColor = panelInk,
                     activeTrackColor = if (isEraser) CoralTerracotta else SolarYellow,
-                    inactiveTrackColor = Color(0xFFE5E7EB)
+                    inactiveTrackColor = if (isDark) Color(0xFF2C2C34) else Color(0xFFE5E7EB)
                 ),
                 modifier = Modifier.fillMaxWidth().testTag("sketch_opacity_slider")
             )

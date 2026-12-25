@@ -76,6 +76,15 @@ val PacificoFont = FontFamily(
     Font(R.font.pacifico, FontWeight.Normal)
 )
 
+val SacramentoFont = FontFamily(
+    Font(R.font.sacramento, FontWeight.Normal)
+)
+
+val NotoSansTamilFont = FontFamily(
+    Font(R.font.noto_sans_tamil, FontWeight.Normal),
+    Font(R.font.noto_sans_tamil, FontWeight.Medium)
+)
+
 data class BentokiFontOption(
     val key: String,
     val label: String,

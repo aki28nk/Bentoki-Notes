@@ -56,7 +56,7 @@ service cloud.firestore {
     }
 
     function isValidPaperStyle(data) {
-      return !('paperStyle' in data) || data.paperStyle == null || data.paperStyle in ['default', 'a4_unruled', 'a4_ruled'];
+      return !('paperStyle' in data) || data.paperStyle == null || data.paperStyle in ['default', 'a4_unruled', 'a4_ruled', 'dotted_32', 'dotted_64', 'graph_big', 'graph_small'];
     }
 
     function isValidUserProfile(data) {

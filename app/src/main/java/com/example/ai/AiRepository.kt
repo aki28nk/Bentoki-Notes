@@ -52,6 +52,11 @@ data class VoiceAiAnalysis(
     val emoji: String
 )
 
+data class BuiltReminderDraft(
+    val label: String,
+    val offsetMinutes: Long
+)
+
 data class BuiltNoteDraft(
     val title: String,
     val emoji: String,
@@ -59,7 +64,9 @@ data class BuiltNoteDraft(
     val summary: String,
     val paragraphs: List<String>,
     val checklistItems: List<String>,
-    val stickyNote: String
+    val stickyNote: String,
+    val stickyNotes: List<String> = emptyList(),
+    val reminders: List<BuiltReminderDraft> = emptyList()
 )
 
 data class NotesChatMessage(
@@ -67,6 +74,13 @@ data class NotesChatMessage(
     val isUser: Boolean,
     val text: String,
     val isError: Boolean = false
+)
+
+data class NotesChatThread(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val title: String = "New Chat",
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val messages: List<NotesChatMessage> = emptyList()
 )
 
 class AiRepository {
@@ -79,12 +93,13 @@ class AiRepository {
             }
         )
 
+    // Fast normal-effort primary model for snappy UX; fallback to deeper model on transient error
     private val primaryTextModel by lazy {
-        createTextModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+        createTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
     private val fallbackTextModel by lazy {
-        createTextModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+        createTextModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
     private val resortSchema = Schema.obj(
@@ -107,16 +122,16 @@ class AiRepository {
     private fun resortConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = resortSchema
-        maxOutputTokens = 8192
+        maxOutputTokens = 4096
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
     private val primaryResortModel by lazy {
-        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = resortConfig(ThinkingLevel.LOW))
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = resortConfig(ThinkingLevel.MINIMAL))
     }
 
     private val fallbackResortModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = resortConfig(ThinkingLevel.MINIMAL))
+        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = resortConfig(ThinkingLevel.LOW))
     }
 
     private val voiceSchema = Schema.obj(
@@ -135,16 +150,16 @@ class AiRepository {
     private fun voiceConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = voiceSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 2048
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
     private val primaryVoiceModel by lazy {
-        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = voiceConfig(ThinkingLevel.LOW))
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = voiceConfig(ThinkingLevel.MINIMAL))
     }
 
     private val fallbackVoiceModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = voiceConfig(ThinkingLevel.MINIMAL))
+        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = voiceConfig(ThinkingLevel.LOW))
     }
 
     private val buildNoteSchema = Schema.obj(
@@ -155,29 +170,51 @@ class AiRepository {
             "summary" to Schema.string(description = "Brief 1-2 sentence overview"),
             "paragraphs" to Schema.array(
                 items = Schema.string(),
-                description = "2 to 4 well-written body paragraphs"
+                description = "1 to 4 well-written body paragraphs"
             ),
             "checklistItems" to Schema.array(
                 items = Schema.string(),
-                description = "Actionable checklist steps if helpful (0 to 8 items)"
+                description = "Actionable checklist/to-do steps (0 to 12 items)"
             ),
-            "stickyNote" to Schema.string(description = "Short memorable tip or key takeaway for a sticky note")
+            "stickyNote" to Schema.string(description = "Short memorable takeaway for a sticky note"),
+            "stickyNotes" to Schema.array(
+                items = Schema.string(),
+                description = "Optional extra sticky notes (0 to 3 short tips)"
+            ),
+            "reminders" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "label" to Schema.string(description = "Short reminder name"),
+                        "offsetMinutes" to Schema.integer(description = "Minutes from now, e.g. 60, 180, 1440")
+                    )
+                ),
+                description = "Optional reminders extracted from the request (0 to 4 items)"
+            )
         )
     )
 
     private fun buildNoteConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = buildNoteSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 3072
         thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
     private val primaryBuildNoteModel by lazy {
-        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = buildNoteConfig(ThinkingLevel.LOW))
+        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = buildNoteConfig(ThinkingLevel.MINIMAL))
     }
 
     private val fallbackBuildNoteModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.5-flash-lite", generationConfig = buildNoteConfig(ThinkingLevel.MINIMAL))
+        Firebase.ai.generativeModel("gemini-4-hydrogen", generationConfig = buildNoteConfig(ThinkingLevel.LOW))
+    }
+
+    private val cutoutImageModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-nano-banana-2.1",
+            generationConfig = generationConfig {
+                responseModalities = listOf(com.google.firebase.ai.type.ResponseModality.IMAGE)
+            }
+        )
     }
 
     private fun ensureFirebaseReady() {
@@ -399,11 +436,12 @@ class AiRepository {
         val prompt = """
             You are Bentoki Notes' creative note designer. Build a well-organized, genuinely useful note
             from this user request or voice transcript. Include clear paragraphs, actionable checklist items
-            when relevant, a short sticky note takeaway, and pick a fitting color from:
+            when relevant, sticky note takeaways, and any reminders with offsetMinutes from now if a time
+            or follow-up is mentioned. Pick a fitting color from:
             #F5EED8 (cream), #E67550 (terracotta), #F8D856 (yellow), #B8E068 (green), #9EC5E5 (blue).
 
             User input:
-            ${clean.take(6000)}
+            ${clean.take(4000)}
         """.trimIndent()
 
         val rawJson = runWithFallback(primaryBuildNoteModel, fallbackBuildNoteModel) { model ->
@@ -432,6 +470,22 @@ class AiRepository {
                 if (it.isNotEmpty()) items.add(it)
             }
         }
+        val extraStickies = mutableListOf<String>()
+        obj.optJSONArray("stickyNotes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) extraStickies.add(s.take(220))
+            }
+        }
+        val reminders = mutableListOf<BuiltReminderDraft>()
+        obj.optJSONArray("reminders")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                val lbl = r.optString("label", "").trim().take(80)
+                val offset = r.optLong("offsetMinutes", 60L).coerceIn(1L, 525_600L)
+                if (lbl.isNotEmpty()) reminders.add(BuiltReminderDraft(lbl, offset))
+            }
+        }
         val allowedColors = setOf("#F5EED8", "#E67550", "#F8D856", "#B8E068", "#9EC5E5")
         val theme = obj.optString("colorTheme", "#F5EED8").trim().uppercase().let {
             if (it in allowedColors) it else "#F5EED8"
@@ -444,8 +498,10 @@ class AiRepository {
                 colorTheme = theme,
                 summary = obj.optString("summary", "").take(400),
                 paragraphs = if (paras.isEmpty()) listOf(clean.take(400)) else paras,
-                checklistItems = items.take(10),
-                stickyNote = obj.optString("stickyNote", "").take(220)
+                checklistItems = items.take(12),
+                stickyNote = obj.optString("stickyNote", "").take(220),
+                stickyNotes = extraStickies.take(3),
+                reminders = reminders.take(4)
             )
         )
     } catch (e: TimeoutCancellationException) {
@@ -483,54 +539,51 @@ class AiRepository {
                 }.joinToString(", ")
                 val body = buildString {
                     if (!n.aiSummary.isNullOrBlank()) appendLine("Summary: ${n.aiSummary}")
-                    n.checklistItems.take(25).forEach { item ->
+                    n.checklistItems.take(20).forEach { item ->
                         appendLine("- [${if (item.done) "x" else " "}] ${item.text}")
                     }
-                    n.blocks.take(20).forEach { b ->
+                    n.blocks.take(15).forEach { b ->
                         val t = b.text.ifBlank { b.transcript }.trim()
-                        if (t.isNotEmpty()) appendLine(t.take(360))
+                        if (t.isNotEmpty()) appendLine(t.take(240))
                     }
-                }.trim().take(900)
+                }.trim().take(650)
                 "NOTE: \"${n.title.ifBlank { "Untitled" }}\" (type=${n.noteType}, updated=$dateStr" +
                     (if (flags.isNotBlank()) ", flags=$flags" else "") +
                     (if (!n.categoryId.isNullOrBlank()) ", category=${n.categoryId}" else "") +
                     ")\n${body.ifBlank { "(empty body)" }}"
-            }.take(24_000)
+            }.take(14_000)
         }
 
         val systemInstructionText = """
-            You are Bentoki Notes Assistant, a concise, friendly personal assistant that answers the user's questions
-            strictly using their real Bentoki Notes data provided below.
-            Always cite exact note titles in quotes when referencing information.
-            If the answer is not found in their notes, say so clearly and briefly without inventing facts.
-            Keep answers crisp, well-structured, and easy to scan on a phone screen.
+            You are Bentoki Notes Assistant. Answer concisely and fast strictly using the user's notes below.
+            Quote note titles when referencing them. If not found in their notes, say so briefly.
 
-            USER NOTES DATA (${activeNotes.size} notes):
+            USER NOTES (${activeNotes.size}):
             $notesDigest
         """.trimIndent()
 
         val priorContents = history
             .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(10)
+            .takeLast(8)
             .map { msg ->
                 content(role = if (msg.isUser) "user" else "model") {
-                    text(msg.text.take(2000))
+                    text(msg.text.take(1200))
                 }
             }
 
         val primaryChatModel = Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
+            modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
-                maxOutputTokens = 2048
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
             },
             systemInstruction = content { text(systemInstructionText) }
         )
         val fallbackChatModel = Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = "gemini-4-hydrogen",
             generationConfig = generationConfig {
-                maxOutputTokens = 2048
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                maxOutputTokens = 1536
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             },
             systemInstruction = content { text(systemInstructionText) }
         )
@@ -539,6 +592,7 @@ class AiRepository {
             val chat = model.startChat(history = priorContents)
             val sb = StringBuilder()
             chat.sendMessageStream(cleanQuestion).collect { chunk ->
+                currentCoroutineContext().ensureActive()
                 val piece = chunk.text
                 if (!piece.isNullOrEmpty()) {
                     sb.append(piece)
@@ -558,5 +612,40 @@ class AiRepository {
     } catch (e: Exception) {
         Log.e(TAG, "Notes chat failed", e)
         Result.failure(friendlyAiError(e, "Notes AI"))
+    }
+
+    /**
+     * Uses Gemini image editing (gemini-nano-banana-2.1) via Firebase AI Logic to cleanly isolate
+     * the main subject onto a pure flat white background for crisp sticker cutouts.
+     * Fails visibly with real backend errors — never returns a mock drawing.
+     */
+    suspend fun generateGeminiCutout(
+        inputBitmap: android.graphics.Bitmap,
+        stylePrompt: String = "Cleanly isolate the main foreground subject from this photo, completely remove the background, and place the subject centered on a solid pure flat #FFFFFF white background with crisp sharp edges suitable for a die-cut sticker."
+    ): Result<android.graphics.Bitmap> = try {
+        ensureFirebaseReady()
+        val resultBitmap = withTimeout(60_000L) {
+            val response = cutoutImageModel.generateContent(
+                content {
+                    image(inputBitmap)
+                    text(stylePrompt)
+                }
+            )
+            response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<com.google.firebase.ai.type.ImagePart>()
+                ?.firstOrNull()?.image
+        }
+        if (resultBitmap != null) {
+            Result.success(resultBitmap)
+        } else {
+            Result.failure(IllegalStateException("No cutout image was returned by Gemini."))
+        }
+    } catch (e: TimeoutCancellationException) {
+        Result.failure(Exception("AI cutout timed out after 60 seconds."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Gemini cutout failed", e)
+        Result.failure(friendlyAiError(e, "AI Sticker Cutout"))
     }
 }

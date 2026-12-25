@@ -100,9 +100,15 @@ fun CollectionBannerCard(
     val bg = parseHexColor(note.colorTheme)
     val ink = bg.contrastingInk()
     val muted = bg.contrastingMutedInk()
+    val pressSource = remember { MutableInteractionSource() }
+    val pressed by pressSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
-        targetValue = if (isSelected) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = when {
+            pressed -> 0.965f
+            isSelected -> 0.96f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
         label = "col_select_scale"
     )
 
@@ -116,6 +122,8 @@ fun CollectionBannerCard(
             .testTag("collection_card_${note.id}")
             .clip(RoundedCornerShape(32.dp))
             .combinedClickable(
+                interactionSource = pressSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
                 onClick = {
                     if (isSelectionMode) {
                         haptics.tick()
@@ -221,9 +229,15 @@ fun BentoNoteCard(
     val ink = bg.contrastingInk()
     val muted = bg.contrastingMutedInk()
     val isCoral = note.colorTheme.equals("#E67550", ignoreCase = true)
+    val pressSource = remember { MutableInteractionSource() }
+    val pressed by pressSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
-        targetValue = if (isSelected) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        targetValue = when {
+            pressed -> 0.96f
+            isSelected -> 0.96f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
         label = "note_select_scale"
     )
 
@@ -234,10 +248,12 @@ fun BentoNoteCard(
                 scaleX = cardScale
                 scaleY = cardScale
             }
-            .animateContentSize()
+            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
             .testTag("note_card_${note.id}")
             .clip(RoundedCornerShape(28.dp))
             .combinedClickable(
+                interactionSource = pressSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
                 onClick = {
                     if (isSelectionMode) {
                         haptics.tick()
@@ -553,14 +569,18 @@ private fun HeartBadgeButton(
         animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
         label = "heart_press_scale"
     )
+    var prevFavorite by remember { mutableStateOf(favorite) }
     LaunchedEffect(favorite) {
-        popScale.snapTo(if (favorite) 1.45f else 0.84f)
-        popScale.animateTo(1f, spring(dampingRatio = 0.40f, stiffness = Spring.StiffnessMedium))
-        if (favorite) {
-            showBurst = true
-            burstProgress.snapTo(0f)
-            burstProgress.animateTo(1f, tween(480))
-            showBurst = false
+        if (favorite != prevFavorite) {
+            prevFavorite = favorite
+            popScale.snapTo(if (favorite) 1.45f else 0.84f)
+            popScale.animateTo(1f, spring(dampingRatio = 0.40f, stiffness = Spring.StiffnessMedium))
+            if (favorite) {
+                showBurst = true
+                burstProgress.snapTo(0f)
+                burstProgress.animateTo(1f, tween(480))
+                showBurst = false
+            }
         }
     }
 

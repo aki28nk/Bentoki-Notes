@@ -20,6 +20,7 @@ data class AppPreferences(
     val draftNoteId: String = "",
     val lastSyncedLabel: String = "Just now",
     val guestMode: Boolean = false,
+    val guestId: String = "",
     val glassEnabled: Boolean = true,
     val glassTransparency: Float = 0.55f,
     val glassBlur: Float = 14f,
@@ -27,7 +28,9 @@ data class AppPreferences(
     val glassColorMode: String = "white",
     val autoCheckUpdates: Boolean = true,
     val skippedUpdateVersion: String = "",
-    val appFont: String = "jakarta"
+    val appFont: String = "jakarta",
+    val useBuiltinKeyboard: Boolean = false,
+    val aiChatHistoryJson: String = ""
 )
 
 class MoonshipPreferences(private val context: Context) {
@@ -39,6 +42,7 @@ class MoonshipPreferences(private val context: Context) {
         val DRAFT_NOTE_JSON = stringPreferencesKey("draft_note_json")
         val DRAFT_NOTE_ID = stringPreferencesKey("draft_note_id")
         val GUEST_MODE = booleanPreferencesKey("guest_mode")
+        val GUEST_ID = stringPreferencesKey("guest_id_numeric")
         val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
         val GLASS_TRANSPARENCY = floatPreferencesKey("glass_transparency")
         val GLASS_BLUR = floatPreferencesKey("glass_blur")
@@ -47,6 +51,8 @@ class MoonshipPreferences(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
         val APP_FONT = stringPreferencesKey("app_font")
+        val USE_BUILTIN_KEYBOARD = booleanPreferencesKey("use_builtin_keyboard")
+        val AI_CHAT_HISTORY_JSON = stringPreferencesKey("ai_chat_history_json")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.moonshipDataStore.data.map { prefs ->
@@ -58,6 +64,7 @@ class MoonshipPreferences(private val context: Context) {
             draftNoteJson = prefs[Keys.DRAFT_NOTE_JSON] ?: "",
             draftNoteId = prefs[Keys.DRAFT_NOTE_ID] ?: "",
             guestMode = prefs[Keys.GUEST_MODE] ?: false,
+            guestId = prefs[Keys.GUEST_ID] ?: "",
             glassEnabled = prefs[Keys.GLASS_ENABLED] ?: true,
             glassTransparency = prefs[Keys.GLASS_TRANSPARENCY] ?: 0.55f,
             glassBlur = prefs[Keys.GLASS_BLUR] ?: 14f,
@@ -65,7 +72,9 @@ class MoonshipPreferences(private val context: Context) {
             glassColorMode = prefs[Keys.GLASS_COLOR_MODE] ?: "white",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: "",
-            appFont = prefs[Keys.APP_FONT] ?: "jakarta"
+            appFont = prefs[Keys.APP_FONT] ?: "jakarta",
+            useBuiltinKeyboard = prefs[Keys.USE_BUILTIN_KEYBOARD] ?: false,
+            aiChatHistoryJson = prefs[Keys.AI_CHAT_HISTORY_JSON] ?: ""
         )
     }
 
@@ -101,6 +110,29 @@ class MoonshipPreferences(private val context: Context) {
 
     suspend fun setGuestMode(enabled: Boolean) {
         context.moonshipDataStore.edit { it[Keys.GUEST_MODE] = enabled }
+    }
+
+    suspend fun ensureGuestId(): String {
+        var assigned = ""
+        context.moonshipDataStore.edit { prefs ->
+            val existing = prefs[Keys.GUEST_ID].orEmpty()
+            if (existing.isNotBlank()) {
+                assigned = existing
+            } else {
+                val num = (100000..999999).random()
+                assigned = "G-$num"
+                prefs[Keys.GUEST_ID] = assigned
+            }
+        }
+        return assigned
+    }
+
+    suspend fun setUseBuiltinKeyboard(enabled: Boolean) {
+        context.moonshipDataStore.edit { it[Keys.USE_BUILTIN_KEYBOARD] = enabled }
+    }
+
+    suspend fun setAiChatHistoryJson(json: String) {
+        context.moonshipDataStore.edit { it[Keys.AI_CHAT_HISTORY_JSON] = json }
     }
 
     suspend fun setGlassEnabled(enabled: Boolean) {

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -111,7 +112,9 @@ fun SettingsScreen(
     onGlassBorderGlowChange: (Float) -> Unit,
     onGlassColorModeChange: (String) -> Unit,
     onResetGlassSettings: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onToggleBuiltinKeyboard: (Boolean) -> Unit = {},
+    guestNumericId: String = "G-100001"
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -245,6 +248,50 @@ fun SettingsScreen(
                                 onCheckedChange = { onToggleHaptics(it) },
                                 modifier = Modifier.testTag("settings_haptics_switch")
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = SolarYellow)
+                                Column {
+                                    Text("Built-in App Keyboard", color = cs.onSurface, style = MaterialTheme.typography.bodyLarge)
+                                    Text("Off = Device keyboard (default). On = Bentoki haptic keyboard", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Switch(
+                                checked = preferences.useBuiltinKeyboard,
+                                onCheckedChange = {
+                                    haptics.toggle()
+                                    onToggleBuiltinKeyboard(it)
+                                },
+                                modifier = Modifier.testTag("settings_builtin_keyboard_switch")
+                            )
+                        }
+
+                        if (isGuest) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Guest ID", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                                Surface(shape = CircleShape, color = SolarYellow.copy(alpha = 0.18f)) {
+                                    Text(
+                                        text = guestNumericId,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = SolarYellow,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

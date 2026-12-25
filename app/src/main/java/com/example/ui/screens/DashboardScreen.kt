@@ -271,10 +271,10 @@ fun DashboardScreen(
                     onDragStart = { dragAccum = 0f },
                     onHorizontalDrag = { _, delta -> dragAccum += delta },
                     onDragEnd = {
-                        if (dragAccum > 140f && !showRightMenuDrawer) {
+                        if (dragAccum > 165f && !showRightMenuDrawer && !isSelectionMode) {
                             haptics.toggle()
                             showLeftNotesDrawer = true
-                        } else if (dragAccum < -140f && !showLeftNotesDrawer) {
+                        } else if (dragAccum < -165f && !showLeftNotesDrawer && !isSelectionMode) {
                             haptics.toggle()
                             showRightMenuDrawer = true
                         }
@@ -283,11 +283,11 @@ fun DashboardScreen(
                 )
             }
     ) {
-        // Ultra-subtle dotted grid background (no logo watermark) matching reference
-        val dotColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.065f)
+        // Signature dotted grid journal background (wider spacing & softer neutral grey)
+        val dotColor = Color(0xFF8E8E98).copy(alpha = if (isDark) 0.28f else 0.24f)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val spacing = 24.dp.toPx()
-            val radius = 1.25.dp.toPx()
+            val spacing = 34.dp.toPx()
+            val radius = 1.35.dp.toPx()
             var y = spacing * 0.5f
             while (y < size.height) {
                 var x = spacing * 0.5f
@@ -538,6 +538,13 @@ fun DashboardScreen(
                 ) {
                     tabs.forEach { (slug, label, count) ->
                         val active = selectedCategorySlug == slug
+                        val pillInteraction = remember(slug) { MutableInteractionSource() }
+                        val pillPressed by pillInteraction.collectIsPressedAsState()
+                        val pillScale by animateFloatAsState(
+                            targetValue = if (pillPressed) 0.93f else 1f,
+                            animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+                            label = "cat_pill_scale_$slug"
+                        )
                         Surface(
                             shape = CircleShape,
                             color = if (active) {
@@ -550,9 +557,16 @@ fun DashboardScreen(
                                 color = if (active) onCanvas.copy(alpha = 0.78f) else borderCol
                             ),
                             modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = pillScale
+                                    scaleY = pillScale
+                                }
                                 .testTag("category_pill_$slug")
                                 .clip(CircleShape)
-                                .clickable {
+                                .clickable(
+                                    interactionSource = pillInteraction,
+                                    indication = androidx.compose.material3.ripple(bounded = true)
+                                ) {
                                     haptics.tick()
                                     onSelectCategory(slug)
                                 }
@@ -583,6 +597,32 @@ fun DashboardScreen(
                                             color = onCanvas
                                         )
                                     }
+                                }
+                            }
+                        }
+                        // Quick '+' button right after 'Shared' pill to add a custom category from home!
+                        if (slug == "shared") {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isDark) Color(0xFF23232A) else Color(0xFFFFFFFF),
+                                border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.72f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        haptics.tap()
+                                        onOpenCategories()
+                                    }
+                                    .testTag("category_pill_add")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add category",
+                                        tint = if (isDark) SolarYellow else Color(0xFF8A6000),
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
@@ -700,6 +740,7 @@ fun DashboardScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(bentoRows, key = { it.key }) { row ->
+                                    Box(modifier = Modifier.animateItem()) {
                                     when (row) {
                                         is BentoRow.FullCollection -> {
                                             val count = allNotes.count { it.parentCollectionId == row.note.id }
@@ -744,6 +785,7 @@ fun DashboardScreen(
                                             }
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
@@ -754,6 +796,7 @@ fun DashboardScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(filteredNotes, key = { it.id }) { note ->
+                                Box(modifier = Modifier.animateItem()) {
                                 if (note.noteType == "collection") {
                                     CollectionBannerCard(
                                         note = note,
@@ -783,6 +826,7 @@ fun DashboardScreen(
                                         onEnterSelection = { selectedIds = selectedIds + note.id }
                                     )
                                 }
+                                }
                             }
                         }
                     }
@@ -805,11 +849,14 @@ fun DashboardScreen(
             modifier = Modifier.align(Alignment.BottomCenter)
         )
 
-        // Create quick-picker popup above dock
+        // Create quick-picker popup above dock with bouncy spring reveal
         AnimatedVisibility(
             visible = showCreatePicker,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(
+                initialOffsetY = { it / 2 },
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)
+            ) + scaleIn(initialScale = 0.88f, animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)) + fadeIn(),
+            exit = slideOutVertically { it / 3 } + scaleOut(targetScale = 0.90f) + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -947,8 +994,11 @@ fun DashboardScreen(
         // Innovative Floating Liquid Glass Dock (hidden while multi-selecting)
         AnimatedVisibility(
             visible = !isSelectionMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+            ) + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -971,7 +1021,10 @@ fun DashboardScreen(
         // Left-to-Right Swipe Drawer: AI-App-Style Notes List Sidebar (#52)
         AnimatedVisibility(
             visible = showLeftNotesDrawer,
-            enter = slideInHorizontally { -it } + fadeIn(),
+            enter = slideInHorizontally(
+                initialOffsetX = { -it },
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(),
             exit = slideOutHorizontally { -it } + fadeOut()
         ) {
             Box(
@@ -1071,7 +1124,10 @@ fun DashboardScreen(
         // Right-to-Left Swipe Drawer: Quick Menu & AI Actions (#51)
         AnimatedVisibility(
             visible = showRightMenuDrawer,
-            enter = slideInHorizontally { it } + fadeIn(),
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(),
             exit = slideOutHorizontally { it } + fadeOut()
         ) {
             Box(
@@ -1352,13 +1408,28 @@ private fun DrawerActionRow(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+        label = "drawer_row_scale"
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(26.dp))
             .background(surface)
             .testTag(testTag)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = onClick
+            )
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

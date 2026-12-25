@@ -26,22 +26,39 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -107,7 +124,9 @@ fun RichChecklistSection(
     onCyclePriority: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
     onAddItem: () -> Unit,
-    onClearCompleted: () -> Unit
+    onClearCompleted: () -> Unit,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
     val haptics = LocalHaptics.current
     val doneCount = items.count { it.done }
@@ -124,11 +143,26 @@ fun RichChecklistSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Tasks  $doneCount/${items.size}",
-                style = MaterialTheme.typography.labelLarge,
-                color = muted
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Tasks  $doneCount/${items.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = muted
+                )
+                if (onMoveUp != null) {
+                    IconButton(onClick = onMoveUp, modifier = Modifier.minimumInteractiveComponentSize().size(28.dp)) {
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move tasks up", tint = muted, modifier = Modifier.size(15.dp))
+                    }
+                }
+                if (onMoveDown != null) {
+                    IconButton(onClick = onMoveDown, modifier = Modifier.minimumInteractiveComponentSize().size(28.dp)) {
+                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move tasks down", tint = muted, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (doneCount > 0) {
                     Text(
@@ -325,17 +359,24 @@ fun ImageSlideBlockCard(
     ink: Color,
     onCropRequest: (String) -> Unit,
     onEffectChange: (String) -> Unit = {},
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onResizeHeight: ((Int) -> Unit)? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
     if (block.imageRefs.isEmpty()) return
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val pagerState = rememberPagerState(pageCount = { block.imageRefs.size })
     val isPolaroid = block.imageEffect == "polaroid"
     val filter = remember(block.imageEffect) { effectColorFilter(block.imageEffect) }
     val blurMod = if (block.imageEffect == "soft_blur" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(5.dp)
     } else Modifier
+    var dragHeightDp by remember(block.id, block.coverHeightDp) {
+        mutableFloatStateOf(block.coverHeightDp.toFloat().coerceIn(0f, 560f))
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -359,35 +400,65 @@ fun ImageSlideBlockCard(
             ) { idx ->
                 val ref = block.imageRefs[idx]
                 val drawableRes = ImageStorageHelper.resolveDrawableRes(ref)
+                val heightMod = if (dragHeightDp > 60f) {
+                    Modifier.height(dragHeightDp.coerceIn(120f, 560f).dp)
+                } else {
+                    Modifier
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(heightMod)
                         .clip(RoundedCornerShape(if (isPolaroid) 10.dp else 26.dp))
                         .background(ink.copy(alpha = 0.06f))
                 ) {
+                    val scaleMode = if (dragHeightDp > 60f) ContentScale.Crop else ContentScale.FillWidth
                     if (drawableRes != null) {
                         Image(
                             painter = painterResource(drawableRes),
                             contentDescription = block.caption.ifBlank { "Note image" },
-                            contentScale = ContentScale.FillWidth,
+                            contentScale = scaleMode,
                             colorFilter = filter,
-                            modifier = Modifier.fillMaxWidth().then(blurMod)
+                            modifier = Modifier.fillMaxWidth().then(heightMod).then(blurMod)
                         )
                     } else {
                         AsyncImage(
                             model = File(ref),
                             contentDescription = block.caption.ifBlank { "Note image" },
-                            contentScale = ContentScale.FillWidth,
+                            contentScale = scaleMode,
                             colorFilter = filter,
-                            modifier = Modifier.fillMaxWidth().then(blurMod)
+                            modifier = Modifier.fillMaxWidth().then(heightMod).then(blurMod)
                         )
                     }
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (onMoveUp != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xCC141418),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(onClick = onMoveUp)
+                            ) {
+                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move image up", tint = Color.White, modifier = Modifier.padding(7.dp).size(15.dp))
+                            }
+                        }
+                        if (onMoveDown != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xCC141418),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(onClick = onMoveDown)
+                            ) {
+                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move image down", tint = Color.White, modifier = Modifier.padding(7.dp).size(15.dp))
+                            }
+                        }
                         Surface(
                             shape = CircleShape,
                             color = Color(0xCC141418),
@@ -396,12 +467,12 @@ fun ImageSlideBlockCard(
                                 .clickable { onCropRequest(ref) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Rounded.Crop, contentDescription = "Crop and rotate", tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text("Crop / Rotate", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                Icon(Icons.Rounded.Crop, contentDescription = "Edit image or sticker", tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text("Edit / Sticker", color = Color.White, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         Surface(
@@ -416,6 +487,41 @@ fun ImageSlideBlockCard(
                                 contentDescription = "Delete image",
                                 tint = CoralTerracotta,
                                 modifier = Modifier.padding(7.dp).size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Bottom edge pull-to-resize handle
+                    if (onResizeHeight != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .pointerInput(block.id) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            if (dragHeightDp < 60f) dragHeightDp = 240f
+                                            haptics.tick()
+                                        },
+                                        onVerticalDrag = { _, dragAmount ->
+                                            val deltaDp = with(density) { dragAmount.toDp().value }
+                                            dragHeightDp = (dragHeightDp + deltaDp).coerceIn(120f, 560f)
+                                        },
+                                        onDragEnd = {
+                                            onResizeHeight(dragHeightDp.roundToInt())
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.85f))
+                                    .border(0.8.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
                             )
                         }
                     }
@@ -494,7 +600,10 @@ fun StickyNoteWidgetBlock(
     block: NoteBlock,
     onTextChange: (String) -> Unit,
     onColorChange: (String) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onMoveOffset: ((Float, Float) -> Unit)? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
@@ -503,10 +612,13 @@ fun StickyNoteWidgetBlock(
     }
     val textInk = bgColor.contrastingInk()
     val tilt = block.stickyRotation.toFloat().coerceIn(-4f, 4f)
+    var dragX by remember(block.id, block.posX) { mutableFloatStateOf(block.posX.toFloat()) }
+    var dragY by remember(block.id, block.posY) { mutableFloatStateOf(block.posY.toFloat()) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) }
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .rotate(tilt)
     ) {
@@ -526,7 +638,7 @@ fun StickyNoteWidgetBlock(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 14.dp, top = 22.dp, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 12.dp, top = 20.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -534,13 +646,48 @@ fun StickyNoteWidgetBlock(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Sticky Note",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = textInk.copy(alpha = 0.58f)
-                        )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .pointerInput(block.id) {
+                                    detectDragGestures(
+                                        onDragStart = { haptics.tick() },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragX = (dragX + dragAmount.x).coerceIn(-160f, 160f)
+                                            dragY = (dragY + dragAmount.y).coerceIn(-140f, 140f)
+                                        },
+                                        onDragEnd = {
+                                            onMoveOffset?.invoke(dragX, dragY)
+                                        }
+                                    )
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragIndicator,
+                                contentDescription = "Drag sticky note",
+                                tint = textInk.copy(alpha = 0.55f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Sticky",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = textInk.copy(alpha = 0.62f)
+                            )
+                            if (onMoveUp != null) {
+                                IconButton(onClick = onMoveUp, modifier = Modifier.minimumInteractiveComponentSize().size(24.dp)) {
+                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move sticky up", tint = textInk.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            if (onMoveDown != null) {
+                                IconButton(onClick = onMoveDown, modifier = Modifier.minimumInteractiveComponentSize().size(24.dp)) {
+                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move sticky down", tint = textInk.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             STICKY_COLORS.forEach { (hex, _) ->
@@ -548,7 +695,7 @@ fun StickyNoteWidgetBlock(
                                 val selected = block.stickyColorHex.equals(hex, ignoreCase = true)
                                 Box(
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(16.dp)
                                         .clip(CircleShape)
                                         .background(c)
                                         .border(
@@ -563,12 +710,12 @@ fun StickyNoteWidgetBlock(
                                         }
                                 )
                             }
-                            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize().size(26.dp)) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "Delete sticky note",
                                     tint = textInk.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -849,30 +996,197 @@ fun ReminderWidgetBlock(
     block: NoteBlock,
     ink: Color,
     muted: Color,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onUpdate: ((NoteBlock) -> Unit)? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val haptics = LocalHaptics.current
+    val scope = rememberCoroutineScope()
+    var showEditDialog by remember { mutableStateOf(false) }
+    var draftLabel by remember(block.id, block.reminderLabel) { mutableStateOf(block.reminderLabel.ifBlank { "Reminder" }) }
+    var draftTimeMs by remember(block.id, block.reminderEpochMs) {
+        mutableLongStateOf(
+            if (block.reminderEpochMs > 0L) block.reminderEpochMs
+            else System.currentTimeMillis() + 3_600_000L
+        )
+    }
+    val dateFmt = remember { SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault()) }
+    val scheduledLabel = if (block.reminderEpochMs > 0L) dateFmt.format(Date(block.reminderEpochMs)) else "Tap to set date & time"
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = SolarYellow.copy(alpha = 0.28f),
+        color = if (block.reminderDone) ink.copy(alpha = 0.06f) else SolarYellow.copy(alpha = 0.28f),
         border = BorderStroke(1.dp, ink.copy(alpha = 0.18f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (onUpdate != null) {
+                    draftLabel = block.reminderLabel.ifBlank { "Reminder" }
+                    draftTimeMs = if (block.reminderEpochMs > 0L) block.reminderEpochMs else System.currentTimeMillis() + 3_600_000L
+                    showEditDialog = true
+                }
+            }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Alarm, contentDescription = "Reminder", tint = ink)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(if (block.reminderDone) ink else Color.Transparent)
+                        .border(1.5.dp, ink.copy(alpha = 0.7f), CircleShape)
+                        .clickable {
+                            haptics.toggle()
+                            scope.launch { UiSoundPlayer.playClick() }
+                            onUpdate?.invoke(block.copy(reminderDone = !block.reminderDone))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (block.reminderDone) {
+                        Icon(Icons.Rounded.Check, contentDescription = "Mark reminder done", tint = SolarYellow, modifier = Modifier.size(14.dp))
+                    } else {
+                        Icon(Icons.Rounded.Alarm, contentDescription = "Reminder", tint = ink, modifier = Modifier.size(14.dp))
+                    }
+                }
                 Column {
-                    Text(block.reminderLabel.ifBlank { "Reminder" }, style = MaterialTheme.typography.titleMedium, color = ink)
-                    Text("Scheduled in Bentoki Notes", style = MaterialTheme.typography.labelSmall, color = muted)
+                    Text(
+                        text = block.reminderLabel.ifBlank { "Reminder" },
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            textDecoration = if (block.reminderDone) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        color = if (block.reminderDone) muted else ink
+                    )
+                    Text(scheduledLabel, style = MaterialTheme.typography.labelSmall, color = muted)
                 }
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove reminder", tint = muted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onMoveUp != null) {
+                    IconButton(onClick = onMoveUp, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move reminder up", tint = muted, modifier = Modifier.size(15.dp))
+                    }
+                }
+                if (onMoveDown != null) {
+                    IconButton(onClick = onMoveDown, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move reminder down", tint = muted, modifier = Modifier.size(15.dp))
+                    }
+                }
+                IconButton(onClick = {
+                    if (onUpdate != null) {
+                        draftLabel = block.reminderLabel.ifBlank { "Reminder" }
+                        draftTimeMs = if (block.reminderEpochMs > 0L) block.reminderEpochMs else System.currentTimeMillis() + 3_600_000L
+                        showEditDialog = true
+                    }
+                }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit reminder", tint = ink, modifier = Modifier.size(16.dp))
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove reminder", tint = muted, modifier = Modifier.size(17.dp))
+                }
             }
         }
+    }
+
+    if (showEditDialog && onUpdate != null) {
+        val cal = remember(draftTimeMs) { Calendar.getInstance().apply { timeInMillis = draftTimeMs } }
+        AlertDialog(
+            onDismissRequest = { showEditDialog = false },
+            title = { Text("Edit Reminder") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = draftLabel,
+                        onValueChange = { draftLabel = it },
+                        label = { Text("Reminder name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        onClick = {
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    val c = Calendar.getInstance().apply { timeInMillis = draftTimeMs }
+                                    c.set(Calendar.YEAR, year)
+                                    c.set(Calendar.MONTH, month)
+                                    c.set(Calendar.DAY_OF_MONTH, day)
+                                    draftTimeMs = c.timeInMillis
+                                },
+                                cal.get(Calendar.YEAR),
+                                cal.get(Calendar.MONTH),
+                                cal.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Date: ${SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()).format(Date(draftTimeMs))}")
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            TimePickerDialog(
+                                context,
+                                { _, hour, minute ->
+                                    val c = Calendar.getInstance().apply { timeInMillis = draftTimeMs }
+                                    c.set(Calendar.HOUR_OF_DAY, hour)
+                                    c.set(Calendar.MINUTE, minute)
+                                    c.set(Calendar.SECOND, 0)
+                                    draftTimeMs = c.timeInMillis
+                                },
+                                cal.get(Calendar.HOUR_OF_DAY),
+                                cal.get(Calendar.MINUTE),
+                                false
+                            ).show()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Time: ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(draftTimeMs))}")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptics.success()
+                    onUpdate(
+                        block.copy(
+                            reminderLabel = draftLabel.trim().ifBlank { "Reminder" },
+                            reminderEpochMs = draftTimeMs
+                        )
+                    )
+                    showEditDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -881,11 +1195,19 @@ fun TimerWidgetBlock(
     block: NoteBlock,
     ink: Color,
     muted: Color,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onUpdate: ((NoteBlock) -> Unit)? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null
 ) {
     val haptics = LocalHaptics.current
-    var remaining by remember(block.id) { mutableLongStateOf(block.timerDurationSec.coerceAtLeast(10L)) }
+    val scope = rememberCoroutineScope()
+    var remaining by remember(block.id, block.timerDurationSec) { mutableLongStateOf(block.timerDurationSec.coerceAtLeast(10L)) }
     var running by remember(block.id) { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var draftName by remember(block.id, block.timerLabel) { mutableStateOf(block.timerLabel.ifBlank { "Focus Timer" }) }
+    var draftMin by remember(block.id, block.timerDurationSec) { mutableStateOf((block.timerDurationSec / 60L).coerceAtLeast(0L).toString()) }
+    var draftSec by remember(block.id, block.timerDurationSec) { mutableStateOf((block.timerDurationSec % 60L).toString()) }
 
     LaunchedEffect(running) {
         while (running && remaining > 0L) {
@@ -894,54 +1216,156 @@ fun TimerWidgetBlock(
             if (remaining == 0L) {
                 running = false
                 haptics.success()
+                UiSoundPlayer.playAiChime()
             }
         }
     }
 
+    val hrs = remaining / 3600L
+    val mins = (remaining % 3600L) / 60L
+    val secs = remaining % 60L
+    val timeText = if (hrs > 0L) {
+        String.format(Locale.getDefault(), "%d:%02d:%02d", hrs, mins, secs)
+    } else {
+        String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = ink.copy(alpha = 0.08f),
+        color = if (remaining == 0L) CoralTerracotta.copy(alpha = 0.2f) else ink.copy(alpha = 0.08f),
         border = BorderStroke(1.dp, ink.copy(alpha = 0.16f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                if (onUpdate != null && !running) {
+                    draftName = block.timerLabel.ifBlank { "Focus Timer" }
+                    draftMin = (block.timerDurationSec / 60L).coerceAtLeast(0L).toString()
+                    draftSec = (block.timerDurationSec % 60L).toString()
+                    showEditDialog = true
+                }
+            }
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Timer, contentDescription = "Timer", tint = ink)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.Timer, contentDescription = "Timer", tint = if (remaining == 0L) CoralTerracotta else ink)
                 Column {
                     Text(
-                        text = String.format("%02d:%02d", remaining / 60, remaining % 60),
+                        text = block.timerLabel.ifBlank { "Focus Timer" },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = muted
+                    )
+                    Text(
+                        text = timeText,
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = ink
                     )
                     Text(
-                        text = if (running) "Focus timer running" else if (remaining == 0L) "Complete!" else "Paused",
+                        text = if (running) "Running…" else if (remaining == 0L) "Complete!" else "Tap to edit time",
                         style = MaterialTheme.typography.labelSmall,
                         color = muted
                     )
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "+1m",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = ink,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(ink.copy(alpha = 0.1f))
+                        .clickable {
+                            haptics.tick()
+                            remaining += 60L
+                            onUpdate?.invoke(block.copy(timerDurationSec = (block.timerDurationSec + 60L).coerceAtLeast(remaining)))
+                        }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
                 IconButton(onClick = {
                     haptics.toggle()
+                    scope.launch { UiSoundPlayer.playClick() }
+                    if (remaining == 0L) remaining = block.timerDurationSec.coerceAtLeast(10L)
                     running = !running
-                }) {
+                }, modifier = Modifier.size(34.dp)) {
                     Icon(if (running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Start/Pause timer", tint = ink)
                 }
                 IconButton(onClick = {
                     haptics.tap()
                     running = false
                     remaining = block.timerDurationSec.coerceAtLeast(10L)
-                }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset timer", tint = muted)
+                }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset timer", tint = muted, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove timer", tint = muted)
+                if (onMoveUp != null) {
+                    IconButton(onClick = onMoveUp, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move timer up", tint = muted, modifier = Modifier.size(14.dp))
+                    }
+                }
+                if (onMoveDown != null) {
+                    IconButton(onClick = onMoveDown, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move timer down", tint = muted, modifier = Modifier.size(14.dp))
+                    }
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove timer", tint = muted, modifier = Modifier.size(17.dp))
                 }
             }
         }
+    }
+
+    if (showEditDialog && onUpdate != null) {
+        AlertDialog(
+            onDismissRequest = { showEditDialog = false },
+            title = { Text("Edit Timer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it },
+                        label = { Text("Timer name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = draftMin,
+                            onValueChange = { draftMin = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Minutes") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = draftSec,
+                            onValueChange = { draftSec = it.filter(Char::isDigit).take(2) },
+                            label = { Text("Seconds") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val m = draftMin.toLongOrNull() ?: 0L
+                    val s = (draftSec.toLongOrNull() ?: 0L).coerceIn(0L, 59L)
+                    val total = (m * 60L + s).coerceAtLeast(10L)
+                    haptics.success()
+                    remaining = total
+                    onUpdate(block.copy(timerLabel = draftName.trim().ifBlank { "Focus Timer" }, timerDurationSec = total))
+                    showEditDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }

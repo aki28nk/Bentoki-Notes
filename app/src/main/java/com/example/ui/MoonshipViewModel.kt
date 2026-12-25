@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiRepository
 import com.example.ai.NotesChatMessage
+import com.example.ai.NotesChatThread
 import com.example.ai.VoiceAiAnalysis
 import com.example.data.AdminConfig
 import com.example.data.AdminMember
@@ -22,10 +23,14 @@ import com.example.data.UsernameEntry
 import com.example.data.WhatsNewAnnouncement
 import com.example.util.AppUpdateChecker
 import com.example.util.AppUpdateInfo
+import com.example.util.SharedNoteCodec
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -198,10 +203,22 @@ class MoonshipViewModel(
     private val _notesChatMessages = MutableStateFlow<List<NotesChatMessage>>(emptyList())
     val notesChatMessages: StateFlow<List<NotesChatMessage>> = _notesChatMessages.asStateFlow()
 
+    private val _notesChatThreads = MutableStateFlow<List<NotesChatThread>>(emptyList())
+    val notesChatThreads: StateFlow<List<NotesChatThread>> = _notesChatThreads.asStateFlow()
+
+    private val _activeChatThreadId = MutableStateFlow<String?>(null)
+    val activeChatThreadId: StateFlow<String?> = _activeChatThreadId.asStateFlow()
+
     private val _isNotesChatBusy = MutableStateFlow(false)
     val isNotesChatBusy: StateFlow<Boolean> = _isNotesChatBusy.asStateFlow()
 
+    private val _guestNumericId = MutableStateFlow("G-100001")
+    val guestNumericId: StateFlow<String> = _guestNumericId.asStateFlow()
+
+    private var activeNotesChatJob: Job? = null
+    private var activeAiTaskJob: Job? = null
     private var didAutoCheckUpdate = false
+    private var didLoadChatHistory = false
 
     init {
         if (!isGuest && repository != null) {
@@ -211,7 +228,25 @@ class MoonshipViewModel(
             }
         }
         viewModelScope.launch {
+            val assigned = preferences.ensureGuestId()
+            _guestNumericId.value = assigned
+            if (isGuest) {
+                guestProfileFlow.update { cur ->
+                    (cur ?: GuestWorkspaceSeed.initialProfile()).copy(
+                        displayName = "Guest $assigned",
+                        username = assigned.lowercase().replace("-", "_")
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             preferences.preferencesFlow.collect { pref ->
+                if (!didLoadChatHistory) {
+                    didLoadChatHistory = true
+                    if (pref.aiChatHistoryJson.isNotBlank()) {
+                        _notesChatThreads.value = decodeChatThreads(pref.aiChatHistoryJson)
+                    }
+                }
                 if (!didAutoCheckUpdate && pref.autoCheckUpdates) {
                     didAutoCheckUpdate = true
                     checkForUpdates(silent = true)
@@ -279,12 +314,37 @@ class MoonshipViewModel(
     fun setGlassColorMode(mode: String) = viewModelScope.launch { preferences.setGlassColorMode(mode) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
     fun setAppFont(fontKey: String) = viewModelScope.launch { preferences.setAppFont(fontKey) }
+    fun setUseBuiltinKeyboard(enabled: Boolean) = viewModelScope.launch { preferences.setUseBuiltinKeyboard(enabled) }
     fun skipUpdateVersion(version: String) = viewModelScope.launch {
         preferences.setSkippedUpdateVersion(version)
         _bannerMessage.value = "Skipped update v$version"
     }
     fun resetGlassSettings() = viewModelScope.launch { preferences.resetGlassSettings() }
     fun markIntroSeen() = viewModelScope.launch { preferences.setIntroSeen(true) }
+
+    fun exportGuestShareCode(note: NoteDocument): String =
+        SharedNoteCodec.encode(note, _guestNumericId.value)
+
+    fun importGuestShareCode(rawCode: String, onImported: (Boolean, String) -> Unit) {
+        SharedNoteCodec.decode(rawCode, currentUserId)
+            .onSuccess { imported ->
+                createNoteAndOpen(
+                    title = imported.title,
+                    noteType = imported.noteType,
+                    colorTheme = imported.colorTheme,
+                    emojiBadge = imported.emojiBadge,
+                    blocks = imported.blocks,
+                    checklistItems = imported.checklistItems,
+                    aiSummary = imported.aiSummary
+                ) { newId ->
+                    _bannerMessage.value = "Imported shared note \"${imported.title}\""
+                    onImported(true, newId)
+                }
+            }
+            .onFailure { err ->
+                onImported(false, err.localizedMessage ?: "Invalid share code")
+            }
+    }
 
     fun checkForUpdates(silent: Boolean = false) = viewModelScope.launch {
         if (_isCheckingUpdate.value) return@launch
@@ -910,6 +970,121 @@ class MoonshipViewModel(
         _translationResult.value = null
     }
 
+    private fun persistChatThreads(threads: List<NotesChatThread>) {
+        val trimmed = threads.sortedByDescending { it.updatedAtMs }.take(25)
+        _notesChatThreads.value = trimmed
+        viewModelScope.launch {
+            preferences.setAiChatHistoryJson(encodeChatThreads(trimmed))
+        }
+    }
+
+    private fun saveCurrentMessagesToThread(messages: List<NotesChatMessage>) {
+        if (messages.isEmpty()) return
+        val threadId = _activeChatThreadId.value ?: UUID.randomUUID().toString().also {
+            _activeChatThreadId.value = it
+        }
+        val title = messages.firstOrNull { it.isUser }?.text?.take(42)?.ifBlank { "New Chat" } ?: "New Chat"
+        val updated = NotesChatThread(
+            id = threadId,
+            title = title,
+            updatedAtMs = System.currentTimeMillis(),
+            messages = messages.filterNot { it.text.isBlank() }
+        )
+        val next = listOf(updated) + _notesChatThreads.value.filterNot { it.id == threadId }
+        persistChatThreads(next)
+    }
+
+    private fun encodeChatThreads(threads: List<NotesChatThread>): String {
+        val arr = JSONArray()
+        threads.forEach { t ->
+            val msgArr = JSONArray()
+            t.messages.takeLast(40).forEach { m ->
+                msgArr.put(JSONObject().apply {
+                    put("id", m.id)
+                    put("u", m.isUser)
+                    put("t", m.text.take(2500))
+                    put("e", m.isError)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", t.id)
+                put("title", t.title)
+                put("ts", t.updatedAtMs)
+                put("msgs", msgArr)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeChatThreads(raw: String): List<NotesChatThread> = runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val msgs = mutableListOf<NotesChatMessage>()
+                obj.optJSONArray("msgs")?.let { mArr ->
+                    for (j in 0 until mArr.length()) {
+                        val mo = mArr.optJSONObject(j) ?: continue
+                        msgs.add(
+                            NotesChatMessage(
+                                id = mo.optString("id", UUID.randomUUID().toString()),
+                                isUser = mo.optBoolean("u", false),
+                                text = mo.optString("t", ""),
+                                isError = mo.optBoolean("e", false)
+                            )
+                        )
+                    }
+                }
+                add(
+                    NotesChatThread(
+                        id = obj.optString("id", UUID.randomUUID().toString()),
+                        title = obj.optString("title", "Chat"),
+                        updatedAtMs = obj.optLong("ts", System.currentTimeMillis()),
+                        messages = msgs
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun stopNotesChat() {
+        activeNotesChatJob?.cancel()
+        activeNotesChatJob = null
+        _isNotesChatBusy.value = false
+        _notesChatMessages.update { list ->
+            val updated = list.map { m ->
+                if (!m.isUser && m.text.isEmpty()) m.copy(text = "Stopped.", isError = false) else m
+            }
+            saveCurrentMessagesToThread(updated)
+            updated
+        }
+        _bannerMessage.value = "AI stopped"
+    }
+
+    fun stopAllAi() {
+        activeAiTaskJob?.cancel()
+        activeAiTaskJob = null
+        _isAiBusy.value = false
+        stopNotesChat()
+    }
+
+    fun loadChatThread(threadId: String) {
+        val thread = _notesChatThreads.value.firstOrNull { it.id == threadId } ?: return
+        activeNotesChatJob?.cancel()
+        _isNotesChatBusy.value = false
+        _activeChatThreadId.value = thread.id
+        _notesChatMessages.value = thread.messages
+    }
+
+    fun deleteChatThread(threadId: String) {
+        val next = _notesChatThreads.value.filterNot { it.id == threadId }
+        persistChatThreads(next)
+        if (_activeChatThreadId.value == threadId) {
+            _activeChatThreadId.value = null
+            _notesChatMessages.value = emptyList()
+        }
+    }
+
     fun sendNotesChatMessage(rawQuestion: String, notes: List<NoteDocument>) {
         val question = rawQuestion.trim()
         if (question.isEmpty() || _isNotesChatBusy.value) return
@@ -917,78 +1092,117 @@ class MoonshipViewModel(
         val userMsg = NotesChatMessage(isUser = true, text = question)
         val assistantId = UUID.randomUUID().toString()
         val placeholder = NotesChatMessage(id = assistantId, isUser = false, text = "")
-        _notesChatMessages.value = historySnapshot + userMsg + placeholder
+        val newList = historySnapshot + userMsg + placeholder
+        _notesChatMessages.value = newList
         _isNotesChatBusy.value = true
 
-        viewModelScope.launch {
-            aiRepository.chatWithNotes(
-                history = historySnapshot,
-                question = question,
-                notes = notes,
-                onPartial = { streamed ->
+        activeNotesChatJob = viewModelScope.launch {
+            try {
+                aiRepository.chatWithNotes(
+                    history = historySnapshot,
+                    question = question,
+                    notes = notes,
+                    onPartial = { streamed ->
+                        _notesChatMessages.update { list ->
+                            list.map { if (it.id == assistantId) it.copy(text = streamed) else it }
+                        }
+                    }
+                ).onSuccess { finalReply ->
                     _notesChatMessages.update { list ->
-                        list.map { if (it.id == assistantId) it.copy(text = streamed) else it }
+                        val updated = list.map { if (it.id == assistantId) it.copy(text = finalReply, isError = false) else it }
+                        saveCurrentMessagesToThread(updated)
+                        updated
+                    }
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Couldn't answer right now. Please try again."
+                    _notesChatMessages.update { list ->
+                        val updated = list.map { if (it.id == assistantId) it.copy(text = msg, isError = true) else it }
+                        saveCurrentMessagesToThread(updated)
+                        updated
                     }
                 }
-            ).onSuccess { finalReply ->
-                _notesChatMessages.update { list ->
-                    list.map { if (it.id == assistantId) it.copy(text = finalReply, isError = false) else it }
-                }
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Couldn't answer right now. Please try again."
-                _notesChatMessages.update { list ->
-                    list.map { if (it.id == assistantId) it.copy(text = msg, isError = true) else it }
-                }
+            } catch (_: CancellationException) {
+                // Forced stop handled by stopNotesChat()
+            } finally {
+                _isNotesChatBusy.value = false
+                activeNotesChatJob = null
             }
-            _isNotesChatBusy.value = false
         }
     }
 
     fun clearNotesChat() {
+        activeNotesChatJob?.cancel()
+        activeNotesChatJob = null
+        _isNotesChatBusy.value = false
+        _activeChatThreadId.value = null
         _notesChatMessages.value = emptyList()
     }
 
     fun buildNoteWithAi(promptText: String, onCreated: (String) -> Unit) {
         if (_isAiBusy.value || promptText.isBlank()) return
-        viewModelScope.launch {
+        activeAiTaskJob = viewModelScope.launch {
             _isAiBusy.value = true
             _aiBuilderError.value = null
-            aiRepository.buildNoteFromPrompt(promptText)
-                .onSuccess { built ->
-                    val builtBlocks = mutableListOf<NoteBlock>()
-                    built.paragraphs.forEach { para ->
-                        builtBlocks.add(NoteBlock(type = "paragraph", text = para))
-                    }
-                    if (built.stickyNote.isNotBlank()) {
-                        builtBlocks.add(
-                            NoteBlock(
-                                type = "sticky",
-                                text = built.stickyNote,
-                                stickyColorHex = "#FFF3A1",
-                                stickyRotation = -1.5
+            try {
+                aiRepository.buildNoteFromPrompt(promptText)
+                    .onSuccess { built ->
+                        val builtBlocks = mutableListOf<NoteBlock>()
+                        built.paragraphs.forEach { para ->
+                            builtBlocks.add(NoteBlock(type = "paragraph", text = para))
+                        }
+                        val allStickies = buildList {
+                            if (built.stickyNote.isNotBlank()) add(built.stickyNote)
+                            addAll(built.stickyNotes)
+                        }.distinct().take(4)
+                        val stickyColors = listOf("#FFF3A1", "#C8E4FF", "#C8F0D2", "#FFCEC4")
+                        allStickies.forEachIndexed { idx, stickyText ->
+                            builtBlocks.add(
+                                NoteBlock(
+                                    type = "sticky",
+                                    text = stickyText,
+                                    stickyColorHex = stickyColors[idx % stickyColors.size],
+                                    stickyRotation = if (idx % 2 == 0) -1.5 else 1.5
+                                )
                             )
+                        }
+                        val nowMs = System.currentTimeMillis()
+                        built.reminders.forEach { rem ->
+                            builtBlocks.add(
+                                NoteBlock(
+                                    type = "reminder",
+                                    reminderLabel = rem.label,
+                                    reminderEpochMs = nowMs + (rem.offsetMinutes * 60_000L)
+                                )
+                            )
+                        }
+                        val builtChecklist = built.checklistItems.map { ChecklistItem(text = it, done = false) }
+                        if (builtChecklist.isNotEmpty()) {
+                            builtBlocks.add(NoteBlock(type = "checklist_card"))
+                        }
+                        com.example.util.UiSoundPlayer.playAiChime()
+                        createNoteAndOpen(
+                            title = built.title,
+                            noteType = if (builtChecklist.isNotEmpty() && built.paragraphs.isEmpty()) "checklist" else "text",
+                            colorTheme = built.colorTheme,
+                            emojiBadge = built.emoji,
+                            blocks = builtBlocks,
+                            checklistItems = builtChecklist,
+                            aiSummary = built.summary.ifBlank { null },
+                            onCreated = onCreated
                         )
+                        _bannerMessage.value = "AI built \"${built.title}\""
                     }
-                    val builtChecklist = built.checklistItems.map { ChecklistItem(text = it, done = false) }
-                    com.example.util.UiSoundPlayer.playAiChime()
-                    createNoteAndOpen(
-                        title = built.title,
-                        noteType = if (builtChecklist.isNotEmpty() && built.paragraphs.isEmpty()) "checklist" else "text",
-                        colorTheme = built.colorTheme,
-                        emojiBadge = built.emoji,
-                        blocks = builtBlocks,
-                        checklistItems = builtChecklist,
-                        aiSummary = built.summary.ifBlank { null },
-                        onCreated = onCreated
-                    )
-                    _bannerMessage.value = "AI built \"${built.title}\""
-                }
-                .onFailure { err ->
-                    val msg = err.localizedMessage ?: "AI note builder failed."
-                    _aiBuilderError.value = msg
-                    _bannerMessage.value = msg
-                }
-            _isAiBusy.value = false
+                    .onFailure { err ->
+                        val msg = err.localizedMessage ?: "AI note builder failed."
+                        _aiBuilderError.value = msg
+                        _bannerMessage.value = msg
+                    }
+            } catch (_: CancellationException) {
+                _bannerMessage.value = "AI note build stopped"
+            } finally {
+                _isAiBusy.value = false
+                activeAiTaskJob = null
+            }
         }
     }
 

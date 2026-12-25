@@ -7,9 +7,18 @@ import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -314,6 +323,9 @@ private fun AuthenticatedMoonshipApp(
     val isTranslating by viewModel.isTranslating.collectAsStateWithLifecycle()
     val notesChatMessages by viewModel.notesChatMessages.collectAsStateWithLifecycle()
     val isNotesChatBusy by viewModel.isNotesChatBusy.collectAsStateWithLifecycle()
+    val notesChatThreads by viewModel.notesChatThreads.collectAsStateWithLifecycle()
+    val activeChatThreadId by viewModel.activeChatThreadId.collectAsStateWithLifecycle()
+    val guestNumericId by viewModel.guestNumericId.collectAsStateWithLifecycle()
 
     var activeNoteId by remember { mutableStateOf<String?>(null) }
     var shareTargetNoteId by remember { mutableStateOf<String?>(null) }
@@ -339,7 +351,14 @@ private fun AuthenticatedMoonshipApp(
 
     val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
 
-    LaunchedEffect(availableUpdate?.latestVersion) {
+    // Re-check for GitHub updates on cold start when enabled
+    LaunchedEffect(prefs.autoCheckUpdates) {
+        if (prefs.autoCheckUpdates && updateInfo == null) {
+            viewModel.checkForUpdates(silent = true)
+        }
+    }
+
+    LaunchedEffect(availableUpdate?.latestVersion, updateInfo?.hasUpdate) {
         val info = availableUpdate
         val ver = info?.latestVersion
         if (info != null && ver != null) {
@@ -371,10 +390,39 @@ private fun AuthenticatedMoonshipApp(
         }
     }
 
+    var lastActiveNote by remember { mutableStateOf(activeNote) }
+    if (activeNote != null) {
+        lastActiveNote = activeNote
+    }
+
+    val screenKey = when {
+        activeNote != null -> "editor_${activeNote.id}"
+        showSocialScreen -> "social"
+        showProfileScreen -> "profile"
+        showSettingsScreen -> "settings"
+        showTrashScreen -> "trash"
+        else -> "dashboard"
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        if (activeNote != null) {
+        AnimatedContent(
+            targetState = screenKey,
+            transitionSpec = {
+                if (targetState == "dashboard") {
+                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.985f, animationSpec = tween(220)))
+                        .togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                } else {
+                    (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)))
+                        .togetherWith(fadeOut(tween(160)))
+                }
+            },
+            label = "main_screen_transition",
+            modifier = Modifier.fillMaxSize()
+        ) { targetKey ->
+        val slotNote = activeNote ?: lastActiveNote
+        if (targetKey.startsWith("editor_") && slotNote != null) {
             NoteEditorScreen(
-                note = activeNote,
+                note = slotNote,
                 saveStatus = saveStatus,
                 isAiBusy = isAiBusy,
                 aiSummaryResult = aiSummaryResult,
@@ -387,7 +435,7 @@ private fun AuthenticatedMoonshipApp(
                 },
                 onBack = { activeNoteId = null },
                 onOpenShareSheet = {
-                    shareTargetNoteId = activeNote.id
+                    shareTargetNoteId = slotNote.id
                     showShareSheet = true
                 },
                 onOpenExportSheet = { showExportSheet = true },
@@ -410,9 +458,11 @@ private fun AuthenticatedMoonshipApp(
                     snapTriggerKey++
                     activeNoteId = null
                     viewModel.softDeleteWithUndo(target)
-                }
+                },
+                useBuiltinKeyboard = prefs.useBuiltinKeyboard,
+                onToggleBuiltinKeyboard = viewModel::setUseBuiltinKeyboard
             )
-        } else if (showSocialScreen) {
+        } else if (targetKey == "social") {
             SocialScreen(
                 profile = profile,
                 currentUserId = currentUserId,
@@ -457,9 +507,12 @@ private fun AuthenticatedMoonshipApp(
                     showSocialScreen = false
                     activeNoteId = noteId
                 },
-                onBack = { showSocialScreen = false }
+                onBack = { showSocialScreen = false },
+                guestNumericId = guestNumericId,
+                onExportGuestShareCode = viewModel::exportGuestShareCode,
+                onImportGuestShareCode = viewModel::importGuestShareCode
             )
-        } else if (showProfileScreen) {
+        } else if (targetKey == "profile") {
             ProfileScreen(
                 profile = profile,
                 isGuest = isGuest,
@@ -487,7 +540,7 @@ private fun AuthenticatedMoonshipApp(
                 },
                 onBack = { showProfileScreen = false }
             )
-        } else if (showSettingsScreen) {
+        } else if (targetKey == "settings") {
             SettingsScreen(
                 preferences = prefs,
                 isGuest = isGuest,
@@ -519,9 +572,11 @@ private fun AuthenticatedMoonshipApp(
                 onGlassBorderGlowChange = viewModel::setGlassBorderGlow,
                 onGlassColorModeChange = viewModel::setGlassColorMode,
                 onResetGlassSettings = viewModel::resetGlassSettings,
-                onBack = { showSettingsScreen = false }
+                onBack = { showSettingsScreen = false },
+                onToggleBuiltinKeyboard = viewModel::setUseBuiltinKeyboard,
+                guestNumericId = guestNumericId
             )
-        } else if (showTrashScreen) {
+        } else if (targetKey == "trash") {
             TrashScreen(
                 trashedNotes = trashedNotes,
                 onRestoreNote = viewModel::restoreFromTrash,
@@ -634,6 +689,43 @@ private fun AuthenticatedMoonshipApp(
                 onShareExistingNote = { note ->
                     shareTargetNoteId = note.id
                     showShareSheet = true
+                }
+            )
+        }
+        }
+
+        // Full-screen Bentoki AI Chat experience (slides up smoothly like a dedicated AI chat app)
+        AnimatedVisibility(
+            visible = showNotesAiChat,
+            enter = slideInVertically(
+                initialOffsetY = { it / 6 },
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(tween(220)),
+            exit = slideOutVertically(
+                targetOffsetY = { it / 5 },
+                animationSpec = tween(200)
+            ) + fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val activeUserNotes = allNotes.filter { !it.isTrashed() && it.noteType != "collection" }
+            NotesAiChatSheet(
+                noteCount = activeUserNotes.size,
+                messages = notesChatMessages,
+                isBusy = isNotesChatBusy,
+                isDark = prefs.darkTheme,
+                onSendMessage = { prompt -> viewModel.sendNotesChatMessage(prompt, activeUserNotes) },
+                onClearChat = viewModel::clearNotesChat,
+                onDismiss = { showNotesAiChat = false },
+                threads = notesChatThreads,
+                activeThreadId = activeChatThreadId,
+                onSelectThread = viewModel::loadChatThread,
+                onDeleteThread = viewModel::deleteChatThread,
+                onStopAi = viewModel::stopNotesChat,
+                onBuildNoteFromPrompt = { prompt ->
+                    viewModel.buildNoteWithAi(prompt) { newId ->
+                        showNotesAiChat = false
+                        activeNoteId = newId
+                    }
                 }
             )
         }
@@ -832,18 +924,7 @@ private fun AuthenticatedMoonshipApp(
         )
     }
 
-    if (showNotesAiChat) {
-        val activeUserNotes = allNotes.filter { !it.isTrashed() && it.noteType != "collection" }
-        NotesAiChatSheet(
-            noteCount = activeUserNotes.size,
-            messages = notesChatMessages,
-            isBusy = isNotesChatBusy,
-            isDark = prefs.darkTheme,
-            onSendMessage = { prompt -> viewModel.sendNotesChatMessage(prompt, activeUserNotes) },
-            onClearChat = viewModel::clearNotesChat,
-            onDismiss = { showNotesAiChat = false }
-        )
-    }
+
 
     val pendingUpdate = updateInfo
     if (showUpdateDialog && pendingUpdate?.hasUpdate == true) {

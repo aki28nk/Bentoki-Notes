@@ -64,80 +64,142 @@ object AppUpdateChecker {
     )
 
     suspend fun checkLatestRelease(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
+        val primary = fetchReleaseJson(RELEASES_API_URL)
+        val json = if (primary != null) {
+            primary
+        } else {
+            val listConn = try {
+                (URL("https://api.github.com/repos/aki28nk/Bentoki-Notes/releases?per_page=5").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "BentokiNotes/${BuildConfig.VERSION_NAME}")
+                }
+            } catch (e: Exception) {
+                return@withContext Result.failure(e)
+            }
+            try {
+                if (listConn.responseCode == 404) {
+                    return@withContext Result.success(
+                        AppUpdateInfo(
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            latestVersion = BuildConfig.VERSION_NAME,
+                            releaseNotes = "No published GitHub release yet. You are running the latest installed build.",
+                            downloadPageUrl = RELEASES_WEB_URL,
+                            hasUpdate = false
+                        )
+                    )
+                }
+                if (listConn.responseCode !in 200..299) {
+                    return@withContext Result.failure(IllegalStateException("Update check unavailable (HTTP ${listConn.responseCode})"))
+                }
+                val body = listConn.inputStream.bufferedReader().use { it.readText() }
+                val arr = org.json.JSONArray(body)
+                if (arr.length() == 0) {
+                    return@withContext Result.success(
+                        AppUpdateInfo(
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            latestVersion = BuildConfig.VERSION_NAME,
+                            releaseNotes = "No published GitHub release yet. You are running the latest installed build.",
+                            downloadPageUrl = RELEASES_WEB_URL,
+                            hasUpdate = false
+                        )
+                    )
+                }
+                var best: JSONObject? = null
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    if (!obj.optBoolean("draft", false)) {
+                        best = obj
+                        break
+                    }
+                }
+                best ?: return@withContext Result.success(
+                    AppUpdateInfo(
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        latestVersion = BuildConfig.VERSION_NAME,
+                        releaseNotes = "No published GitHub release yet.",
+                        downloadPageUrl = RELEASES_WEB_URL,
+                        hasUpdate = false
+                    )
+                )
+            } finally {
+                listConn.disconnect()
+            }
+        }
+
+        val rawTag = json.optString("tag_name", BuildConfig.VERSION_NAME)
+            .trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .trim()
+        val htmlUrl = json.optString("html_url", RELEASES_WEB_URL).let {
+            if (it.startsWith("https://github.com/")) it else RELEASES_WEB_URL
+        }
+        val notes = json.optString("body", "").trim().take(1200)
+        val releaseTitle = json.optString("name", "").trim()
+        val publishedDate = json.optString("published_at", "").take(10)
+
+        var apkName = ""
+        var apkSize = 0L
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                if (name.endsWith(".apk", ignoreCase = true)) {
+                    apkName = name
+                    apkSize = asset.optLong("size", 0L)
+                    break
+                }
+            }
+        }
+
+        val newer = isVersionNewer(rawTag, BuildConfig.VERSION_NAME)
+        Result.success(
+            AppUpdateInfo(
+                currentVersion = BuildConfig.VERSION_NAME,
+                latestVersion = rawTag.ifBlank { BuildConfig.VERSION_NAME },
+                releaseNotes = notes.ifBlank { "New improvements and fixes are available." },
+                downloadPageUrl = htmlUrl,
+                hasUpdate = newer,
+                releaseTitle = releaseTitle,
+                publishedAt = publishedDate,
+                apkAssetName = apkName,
+                apkAssetSizeBytes = apkSize
+            )
+        )
+    }
+
+    private fun fetchReleaseJson(urlString: String): JSONObject? {
         var conn: HttpURLConnection? = null
-        try {
-            val url = URL(RELEASES_API_URL)
-            conn = (url.openConnection() as HttpURLConnection).apply {
+        return try {
+            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 8_000
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "BentokiNotes/${BuildConfig.VERSION_NAME}")
             }
-            val code = conn.responseCode
-            if (code == 404) {
-                return@withContext Result.success(
-                    AppUpdateInfo(
-                        currentVersion = BuildConfig.VERSION_NAME,
-                        latestVersion = BuildConfig.VERSION_NAME,
-                        releaseNotes = "No published GitHub release yet. You are running the latest installed build.",
-                        downloadPageUrl = RELEASES_WEB_URL,
-                        hasUpdate = false
-                    )
-                )
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                JSONObject(body)
+            } else {
+                null
             }
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Update check unavailable (HTTP $code)"))
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val rawTag = json.optString("tag_name", BuildConfig.VERSION_NAME).removePrefix("v").removePrefix("V").trim()
-            val htmlUrl = json.optString("html_url", RELEASES_WEB_URL).let {
-                if (it.startsWith("https://github.com/")) it else RELEASES_WEB_URL
-            }
-            val notes = json.optString("body", "").trim().take(1200)
-            val releaseTitle = json.optString("name", "").trim()
-            val publishedDate = json.optString("published_at", "").take(10)
-
-            var apkName = ""
-            var apkSize = 0L
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkName = name
-                        apkSize = asset.optLong("size", 0L)
-                        break
-                    }
-                }
-            }
-
-            val newer = isVersionNewer(rawTag, BuildConfig.VERSION_NAME)
-            Result.success(
-                AppUpdateInfo(
-                    currentVersion = BuildConfig.VERSION_NAME,
-                    latestVersion = rawTag.ifBlank { BuildConfig.VERSION_NAME },
-                    releaseNotes = notes.ifBlank { "New improvements and fixes are available." },
-                    downloadPageUrl = htmlUrl,
-                    hasUpdate = newer,
-                    releaseTitle = releaseTitle,
-                    publishedAt = publishedDate,
-                    apkAssetName = apkName,
-                    apkAssetSizeBytes = apkSize
-                )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            null
         } finally {
             conn?.disconnect()
         }
     }
 
     internal fun isVersionNewer(candidate: String, current: String): Boolean {
-        val cParts = candidate.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
-        val curParts = current.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
+        val cleanCand = candidate.trim().removePrefix("v").removePrefix("V")
+        val cleanCur = current.trim().removePrefix("v").removePrefix("V")
+        val cParts = Regex("\\d+").findAll(cleanCand).mapNotNull { it.value.toIntOrNull() }.toList()
+        val curParts = Regex("\\d+").findAll(cleanCur).mapNotNull { it.value.toIntOrNull() }.toList()
         if (cParts.isEmpty() || curParts.isEmpty()) return false
         val maxLen = maxOf(cParts.size, curParts.size)
         for (i in 0 until maxLen) {

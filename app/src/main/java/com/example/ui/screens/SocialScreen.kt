@@ -47,9 +47,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -110,7 +115,10 @@ fun SocialScreen(
     },
     onSharePersonalNote: (note: NoteDocument, target: UsernameEntry, role: String) -> Unit,
     onOpenNote: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    guestNumericId: String = "G-100001",
+    onExportGuestShareCode: (NoteDocument) -> String = { "" },
+    onImportGuestShareCode: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> }
 ) {
     val haptics = LocalHaptics.current
     val context = LocalContext.current
@@ -244,21 +252,206 @@ fun SocialScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (isGuest) {
+                    var importCodeInput by remember { mutableStateOf("") }
+                    var guestShareFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+                    // Numeric Guest ID Card
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = SolarYellow.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.45f)),
+                        color = Color(0xFF1A1A21),
+                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Your Guest ID", style = MaterialTheme.typography.labelSmall, color = SolarYellow)
+                                Text(
+                                    text = guestNumericId,
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Share notes directly with any guest or signed-in friend",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF9E9EA8)
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    haptics.tap()
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Guest ID", guestNumericId))
+                                    guestShareFeedback = true to "Guest ID $guestNumericId copied"
+                                },
+                                shape = CircleShape,
+                                color = SolarYellow.copy(alpha = 0.2f),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Guest ID", tint = SolarYellow, modifier = Modifier.size(15.dp))
+                                    Text("Copy ID", color = SolarYellow, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+
+                    // Guest-to-Guest Share Code Exporter
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF1A1A21),
+                        border = BorderStroke(1.dp, Color(0x28FFFFFF)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Sign in to unlock Social", style = MaterialTheme.typography.titleMedium, color = SolarYellow)
+                            Text("Share a Note (Guest to Guest)", style = MaterialTheme.typography.titleMedium, color = Color.White)
                             Text(
-                                "Save your @nickname, share any personal note with friends, and sync live edits across devices.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = WarmCream.copy(alpha = 0.88f)
+                                "Pick any note below to generate a Bentoki Share Code and send it via WhatsApp, SMS, or clipboard.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9E9EA8)
+                            )
+                            val guestShareable = activeNotes.take(12)
+                            if (guestShareable.isEmpty()) {
+                                Text("Create a note first to share it.", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9E9EA8))
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    guestShareable.forEach { n ->
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = Color(0xFF25252E),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = n.title.ifBlank { "Untitled Note" },
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Surface(
+                                                    onClick = {
+                                                        val code = onExportGuestShareCode(n)
+                                                        if (code.isNotBlank()) {
+                                                            haptics.success()
+                                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                            cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Note", code))
+                                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                                type = "text/plain"
+                                                                putExtra(Intent.EXTRA_SUBJECT, "Bentoki Note from $guestNumericId")
+                                                                putExtra(Intent.EXTRA_TEXT, "Open this shared note in Bentoki Notes (from $guestNumericId):\n$code")
+                                                            }
+                                                            context.startActivity(Intent.createChooser(send, "Share note"))
+                                                            guestShareFeedback = true to "Copied & opened share sheet for \"${n.title.ifBlank { "Note" }}\""
+                                                        }
+                                                    },
+                                                    shape = CircleShape,
+                                                    color = SolarYellow,
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.IosShare, contentDescription = "Share note code", tint = Color(0xFF141416), modifier = Modifier.size(14.dp))
+                                                        Text("Share", color = Color(0xFF141416), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Guest-to-Guest Import Card
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF1A1A21),
+                        border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Receive a Shared Note", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            OutlinedTextField(
+                                value = importCodeInput,
+                                onValueChange = { importCodeInput = it },
+                                placeholder = { Text("Paste BENTOKI:... share code", color = Color(0xFF7B7B86)) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = SolarYellow,
+                                    unfocusedBorderColor = Color(0xFF3A3A44)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    haptics.tap()
+                                    onImportGuestShareCode(importCodeInput) { ok, msg ->
+                                        guestShareFeedback = ok to msg
+                                        if (ok) {
+                                            haptics.success()
+                                            importCodeInput = ""
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import Shared Note", fontWeight = FontWeight.Bold)
+                            }
+                            guestShareFeedback?.let { (ok, msg) ->
+                                Text(
+                                    text = msg,
+                                    color = if (ok) SageGreen else CoralTerracotta,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+
+                    // Optional upgrade to Google Cloud Live Sync
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = SolarYellow.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Want real-time cloud co-editing?", style = MaterialTheme.typography.titleSmall, color = SolarYellow)
+                            Text(
+                                "Sign in with Google to claim a permanent @nickname and sync live edits automatically across devices.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarmCream.copy(alpha = 0.85f)
                             )
                             val err = guestAuthError
                             if (err != null) {

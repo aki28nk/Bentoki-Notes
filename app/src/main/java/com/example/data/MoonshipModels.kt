@@ -80,10 +80,12 @@ data class TextFontSpan(
 @IgnoreExtraProperties
 data class NoteBlock(
     val id: String = UUID.randomUUID().toString(),
-    val type: String = "paragraph", // paragraph, heading, quote, divider, image, image_slide, voice, reminder, timer
+    val type: String = "paragraph", // paragraph, heading, quote, divider, image, image_slide, voice, reminder, timer, sticky, checklist_card
     val text: String = "",
     val bold: Boolean = false,
     val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strikethrough: Boolean = false,
     val fontStyle: String = "sans", // sans, serif, mono, or bentoki font key
     val fontSpans: List<TextFontSpan> = emptyList(),
     val fontSize: Int = 16,
@@ -98,6 +100,9 @@ data class NoteBlock(
     val caption: String = "",
     val stickyColorHex: String = "#FFF3A1",
     val stickyRotation: Double = -1.5,
+    val posX: Double = 0.0,
+    val posY: Double = 0.0,
+    val coverHeightDp: Double = 240.0,
     val voiceDurationSec: Long = 0L,
     val transcript: String = "",
     val audioPath: String = "",
@@ -105,7 +110,9 @@ data class NoteBlock(
     val waveform: List<Double> = emptyList(),
     val reminderEpochMs: Long = 0L,
     val reminderLabel: String = "",
+    val reminderDone: Boolean = false,
     val timerDurationSec: Long = 300L,
+    val timerLabel: String = "",
     val pageIndex: Int = 0
 )
 

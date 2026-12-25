@@ -36,14 +36,18 @@ jobs:
       - name: Configure Android SDK & accept licenses
         shell: bash
         run: |
-          set +o pipefail
+          set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "Using Android SDK at: $SDK_ROOT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          # Pre-accept standard Android SDK licenses directly (avoids SIGPIPE/pipefail)
+          # Write standard Android SDK license hashes directly so Gradle & sdkmanager never block on prompts
           mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+
+          # Ensure Gradle always finds sdk.dir cleanly
           SDKMANAGER=""
           for candidate in \
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
@@ -53,27 +57,58 @@ jobs:
               break
             fi
           done
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
 
           if [ -n "$SDKMANAGER" ]; then
             echo "Found sdkmanager: $SDKMANAGER"
+            set +o pipefail
             (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-            # Pre-install API 37 platform & build-tools if available on stable/preview channel
+            set -o pipefail
+
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" "build-tools;37.0.0" || true
+
+            # Install API 37.0 platform & build-tools (try stable channel 0, then beta 1, then canary 3)
+            if [ ! -d "$SDK_ROOT/platforms/android-37.0" ] || [ ! -d "$SDK_ROOT/build-tools/37.0.0" ]; then
+              for ch in 0 1 3; do
+                echo "Trying sdkmanager channel=$ch for android-37.0..."
+                "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel="$ch" "platforms;android-37.0" "build-tools;37.0.0" && break || true
+              done
+            fi
+
+            # Handle AGP / runner folder mismatch (android-37 vs android-37.0)
+            if [ -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+              ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+              echo "Created compatibility symlink: platforms/android-37 -> android-37.0"
+            fi
+
+            if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+              echo "::error::Android SDK platform android-37.0 could not be installed. Available API 37 packages:"
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 2>&1 | grep -E "android-37|build-tools;37" || true
+              exit 1
+            fi
           else
-            echo "No sdkmanager found; relying on pre-installed SDK."
+            echo "::warning::No sdkmanager found; relying on pre-installed SDK."
           fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Make Gradle wrapper executable
+        shell: bash
         run: |
+          set -euo pipefail
           sed -i 's/\r$//' gradlew
           chmod +x ./gradlew
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "::error::Missing gradle/wrapper/gradle-wrapper.jar in repository."
+            exit 1
+          fi
 
       - name: Resolve artifact label & release tag
         id: meta
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.tag }}
@@ -81,19 +116,27 @@ jobs:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SAFE_TAG="$(echo "$INPUT_TAG" | tr -cd 'a-zA-Z0-9._+-')"
+            if [ -z "$SAFE_TAG" ]; then
+              echo "::error::Invalid release tag input."
+              exit 1
+            fi
             echo "is_release=true" >> "$GITHUB_OUTPUT"
-            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
-            echo "label=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+            echo "tag=$SAFE_TAG" >> "$GITHUB_OUTPUT"
+            echo "label=$SAFE_TAG" >> "$GITHUB_OUTPUT"
           elif [[ "$REF" == refs/tags/* ]]; then
+            SAFE_TAG="$(echo "$REF_NAME" | tr -cd 'a-zA-Z0-9._+-')"
             echo "is_release=true" >> "$GITHUB_OUTPUT"
-            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
-            echo "label=$REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "tag=$SAFE_TAG" >> "$GITHUB_OUTPUT"
+            echo "label=$SAFE_TAG" >> "$GITHUB_OUTPUT"
           else
             SHORT_SHA="${SHA::7}"
+            SAFE_REF="${REF_NAME//[^a-zA-Z0-9._-]/-}"
             echo "is_release=false" >> "$GITHUB_OUTPUT"
             echo "tag=" >> "$GITHUB_OUTPUT"
-            echo "label=${REF_NAME}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "label=${SAFE_REF}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check Firebase config
@@ -101,18 +144,26 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          set -euo pipefail
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Restoring app/google-services.json from GitHub Secret..."
-            tr -d '\r\n ' <<< "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            if ! tr -d '\r\n ' <<< "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json; then
+              echo "::warning::GOOGLE_SERVICES_JSON_BASE64 could not be decoded; continuing without Firebase config."
+              rm -f app/google-services.json
+            elif ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
+              echo "::warning::Decoded app/google-services.json is not valid JSON; continuing without Firebase config."
+              rm -f app/google-services.json
+            fi
           fi
           if [ -f app/google-services.json ]; then
-            echo "Found app/google-services.json"
+            echo "Found valid app/google-services.json"
           else
-            echo "::warning::app/google-services.json is missing. The APK will still launch safely in local/offline Guest Mode, but cloud sync and Google Sign-In require app/google-services.json (or GOOGLE_SERVICES_JSON_BASE64 secret)."
+            echo "::warning::app/google-services.json is missing. The APK will launch safely in local Guest Mode; cloud sync & Google Sign-In require app/google-services.json or the GOOGLE_SERVICES_JSON_BASE64 secret."
           fi
 
       - name: Build & verify APK
         id: build
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -120,17 +171,34 @@ jobs:
           ARTIFACT_LABEL: ${{ steps.meta.outputs.label }}
         run: |
           set -euo pipefail
+          trap 'rm -f my-upload-key.jks' EXIT
           mkdir -p release-assets
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           BUILD_TOOLS_DIR="$(ls -1d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)"
 
+          # Memory-safe Gradle flags for standard 7GB GitHub Actions runners
+          GRADLE_CI_FLAGS=(
+            --no-daemon
+            --no-configuration-cache
+            --console=plain
+            --stacktrace
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+            "-Dorg.gradle.workers.max=2"
+          )
+
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Decoding upload keystore from GitHub Secrets..."
-            tr -d '\r\n ' <<< "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
-            keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload > /dev/null
+            if ! tr -d '\r\n ' <<< "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks; then
+              echo "::error::KEYSTORE_BASE64 could not be decoded. Re-encode your .jks file with: base64 -w 0 my-upload-key.jks"
+              exit 1
+            fi
+            if ! keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
+              echo "::error::Could not open alias 'upload' in KEYSTORE_BASE64 with STORE_PASSWORD. Verify your keystore password and that the alias is named 'upload'."
+              keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" 2>&1 || true
+              exit 1
+            fi
             export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
-            ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --console=plain --stacktrace
-            rm -f my-upload-key.jks
+            ./gradlew :app:assembleRelease "${GRADLE_CI_FLAGS[@]}"
             SRC_APK="app/build/outputs/apk/release/app-release.apk"
             if [ ! -f "$SRC_APK" ]; then
               echo "::error::Signed release APK not found at $SRC_APK (refusing to upload unsigned APK)."
@@ -141,24 +209,32 @@ jobs:
             echo "build_type=release" >> "$GITHUB_OUTPUT"
           else
             echo "Release signing secrets not configured; building debug-signed APK..."
+            NEED_NEW_DEBUG_KEY=0
             if [ ! -f debug.keystore ]; then
               if [ -f debug.keystore.base64 ]; then
                 echo "Restoring debug.keystore from debug.keystore.base64..."
-                tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-                keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null
+                if ! (tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore && \
+                      keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1); then
+                  echo "::warning::debug.keystore.base64 invalid; generating a fresh debug keystore for this build."
+                  rm -f debug.keystore
+                  NEED_NEW_DEBUG_KEY=1
+                fi
               else
-                keytool -genkeypair -v \
-                  -keystore debug.keystore \
-                  -storepass android \
-                  -alias androiddebugkey \
-                  -keypass android \
-                  -keyalg RSA \
-                  -keysize 2048 \
-                  -validity 10000 \
-                  -dname "CN=Android Debug,O=Android,C=US"
+                NEED_NEW_DEBUG_KEY=1
               fi
             fi
-            ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --console=plain --stacktrace
+            if [ "$NEED_NEW_DEBUG_KEY" -eq 1 ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            ./gradlew :app:assembleDebug "${GRADLE_CI_FLAGS[@]}"
             SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
             if [ ! -f "$SRC_APK" ]; then
               echo "::error::Debug APK not found at $SRC_APK"
@@ -170,6 +246,10 @@ jobs:
           fi
 
           ls -lh "$OUT_APK"
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+            echo "Verifying APK alignment with $BUILD_TOOLS_DIR/zipalign..."
+            "$BUILD_TOOLS_DIR/zipalign" -c 4 "$OUT_APK"
+          fi
           if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
             echo "Verifying APK signature with $BUILD_TOOLS_DIR/apksigner..."
             "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$OUT_APK"
@@ -194,4 +274,5 @@ jobs:
           name: Bentoki Notes ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
           make_latest: "true"
+          fail_on_unmatched_files: true
           files: release-assets/*.apk
