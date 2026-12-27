@@ -614,7 +614,7 @@ private fun AuthenticatedMoonshipApp(
                     }
                 },
                 onSimulateUpdateForTesting = {
-                    viewModel.simulateUpdateForTesting("1.9")
+                    viewModel.simulateUpdateForTesting("2.0")
                 },
                 onClearSimulatedUpdate = viewModel::clearSimulatedUpdate
             )

@@ -51,15 +51,15 @@ class ExampleRobolectricTest {
 
     val gh = com.example.util.AppUpdateInfo(
       currentVersion = com.example.BuildConfig.VERSION_NAME,
-      latestVersion = "1.9",
+      latestVersion = "2.0",
       releaseNotes = "GitHub notes",
-      downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/tag/v1.9",
+      downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/tag/v2.0",
       hasUpdate = true,
-      apkAssetName = "BentokiNotes-v1.9-release.apk",
-      apkDownloadUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/download/v1.9/BentokiNotes-v1.9-release.apk"
+      apkAssetName = "BentokiNotes-v2.0-release.apk",
+      apkDownloadUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/download/v2.0/BentokiNotes-v2.0-release.apk"
     )
     val pushed = com.example.data.WhatsNewAnnouncement(
-      version = "v1.9",
+      version = "v2.0",
       title = "New Release",
       message = "Admin highlight"
     )
@@ -70,22 +70,11 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `AppUpdateChecker handles v1_8 and v1_9 versions correctly`() {
+  fun `AppUpdateChecker handles v1_9 and v2_0 versions correctly`() {
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("2.0", "1.9"))
     assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9", "1.8"))
-    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.7"))
-    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.7", "1.8"))
-    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.8"))
-  }
-
-  @Test
-  fun `defaultFirebaseOptions has required non-blank parameters for fallback`() {
-    val options = com.example.firebase.defaultFirebaseOptions
-    assertNotNull(options.applicationId)
-    assertTrue(options.applicationId.isNotBlank())
-    assertNotNull(options.apiKey)
-    assertTrue(options.apiKey.isNotBlank())
-    assertNotNull(options.projectId)
-    assertTrue(!options.projectId.isNullOrBlank())
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.9"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.9", "1.9"))
   }
 
   @Test

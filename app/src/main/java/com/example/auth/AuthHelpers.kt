@@ -62,12 +62,11 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 @SuppressLint("DiscouragedApi")
-private fun resolveDefaultWebClientId(context: Context): String = try {
+private fun resolveDefaultWebClientId(context: Context): String? = try {
     val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } ?: "823346729972-mmcuiculqf3es559tdv7vnad8lbj3bqk.apps.googleusercontent.com"
-    else "823346729972-mmcuiculqf3es559tdv7vnad8lbj3bqk.apps.googleusercontent.com"
+    if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
 } catch (_: Exception) {
-    "823346729972-mmcuiculqf3es559tdv7vnad8lbj3bqk.apps.googleusercontent.com"
+    null
 }
 
 private fun ensureFirebaseApp(context: Context): Boolean = try {
@@ -75,16 +74,7 @@ private fun ensureFirebaseApp(context: Context): Boolean = try {
     if (FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.getApps(appContext).isNotEmpty()) {
         true
     } else {
-        val app = try {
-            FirebaseApp.initializeApp(appContext)
-        } catch (_: Exception) {
-            null
-        } ?: run {
-            com.example.firebase.defaultFirebaseOptions.let { options ->
-                FirebaseApp.initializeApp(appContext, options)
-            }
-        }
-        app != null
+        FirebaseApp.initializeApp(appContext) != null
     }
 } catch (e: Exception) {
     Log.e("Auth", "Failed to ensure FirebaseApp initialization", e)
@@ -110,7 +100,10 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context)
+    val clientId = resolveDefaultWebClientId(context) ?: run {
+        onUnauthenticated()
+        return
+    }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -157,7 +150,10 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = resolveDefaultWebClientId(context)
+    val clientId = resolveDefaultWebClientId(context) ?: run {
+        onAuthError("Google Sign-In client ID is missing in this build. Export from AI Studio or configure GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets.")
+        return
+    }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)

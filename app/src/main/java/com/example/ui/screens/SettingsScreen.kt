@@ -912,7 +912,7 @@ fun SettingsScreen(
                                                     colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
                                                     modifier = Modifier.weight(1f).height(42.dp).testTag("test_simulate_update_button")
                                                 ) {
-                                                    Text("Simulate v1.9", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                    Text("Simulate v2.0", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                                 }
                                                 if (updateInfo?.source == "testing_mode") {
                                                     OutlinedButton(

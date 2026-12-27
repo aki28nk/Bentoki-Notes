@@ -397,11 +397,11 @@ class MoonshipViewModel(
         _isCheckingUpdate.value = false
     }
 
-    fun simulateUpdateForTesting(version: String = "1.9") {
+    fun simulateUpdateForTesting(version: String = "2.0") {
         _updateInfo.value = AppUpdateInfo(
             currentVersion = BuildConfig.VERSION_NAME,
             latestVersion = version,
-            releaseNotes = "Test Update v$version:\n• Immediate update gate on app launch\n• Direct 1-tap browser APK download\n• Programmatic FirebaseOptions fallback verified\n• Bioacoustic cat audio formant tests ready",
+            releaseNotes = "Test Update v$version:\n• Immediate update check on app launch\n• Direct 1-tap browser APK download\n• Secure build-time Firebase config via Secrets\n• Bioacoustic cat audio formant tests ready",
             downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases",
             hasUpdate = true,
             releaseTitle = "Bentoki Notes v$version (Testing Release)",
