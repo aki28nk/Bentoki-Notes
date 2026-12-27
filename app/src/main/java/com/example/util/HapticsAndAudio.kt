@@ -196,7 +196,7 @@ object UiSoundPlayer {
         soundScope.launch {
             try {
                 val sampleRate = 22050
-                val durationMs = 640
+                val durationMs = 780
                 val numSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(numSamples)
                 val f1 = BiquadFormant()
@@ -208,67 +208,71 @@ object UiSoundPlayer {
                 var maxAbs = 0.001f
 
                 for (i in 0 until numSamples) {
-                    val t = i.toFloat() / numSamples
-                    // Real cat "Meee-aaa-owww" pitch inflection (~430 -> 790 -> 490 Hz) with vibrato
+                    val t = i.toFloat() / durationMs.toFloat() * 1000f
+                    val u = (i.toFloat() / numSamples).coerceIn(0f, 1f)
+
+                    // Authentic feline vocalization trajectory: Initial closed-mouth nasal murmur (/m/)
+                    // opening smoothly into vowel /a/ -> /o/ -> ending in soft tail.
                     val f0 = when {
-                        t < 0.16f -> 430f + (t / 0.16f) * 210f
-                        t < 0.42f -> 640f + sin(((t - 0.16f) / 0.26f) * Math.PI * 0.5).toFloat() * 155f
+                        u < 0.18f -> 420f + (u / 0.18f) * 110f // 420Hz -> 530Hz
+                        u < 0.55f -> 530f + sin(((u - 0.18f) / 0.37f) * Math.PI * 0.5).toFloat() * 320f // peaks ~850Hz
                         else -> {
-                            val u = (t - 0.42f) / 0.58f
-                            795f - 305f * (u * u * (3f - 2f * u))
+                            val rel = (u - 0.55f) / 0.45f
+                            850f - rel * 380f // 850Hz -> 470Hz
                         }
-                    } + sin(2.0 * Math.PI * 6.2 * t).toFloat() * 13f
+                    } + sin(2.0 * Math.PI * 6.5 * (t / 1000.0)).toFloat() * 14f
 
                     phase += f0 / sampleRate
                     val cyc = phase - kotlin.math.floor(phase)
-                    // Asymmetric glottal pulse (rich harmonic source similar to LF glottal model)
-                    val glottal = if (cyc < 0.72) {
-                        val u = cyc / 0.72
-                        sin(Math.PI * u).toFloat() * 0.85f + (0.5f - u.toFloat()) * 0.45f
+                    // Asymmetric glottal pulse with natural feline laryngeal mucosal wave
+                    val glottal = if (cyc < 0.65) {
+                        val c = cyc / 0.65
+                        sin(Math.PI * c).toFloat() * 0.90f + (0.5f - c.toFloat()) * 0.55f
                     } else {
-                        -0.25f * sin(Math.PI * (cyc - 0.72) / 0.28).toFloat()
+                        -0.30f * sin(Math.PI * (cyc - 0.65) / 0.35).toFloat()
                     }
 
                     val breath = Random.nextFloat() * 2f - 1f
-                    lpNoise = lpNoise * 0.65f + breath * 0.35f
-                    val breathAmount = if (t < 0.14f) 0.16f else 0.05f
+                    lpNoise = lpNoise * 0.70f + breath * 0.30f
+                    val breathAmount = if (u < 0.18f) 0.22f else 0.06f
                     val excitation = glottal + (breath - lpNoise) * breathAmount
 
-                    // Vowel articulation sweep: /m-i/ -> /a/ -> /o-u/
+                    // Bioacoustic Formants for Cat Meow (/m/ -> /a/ -> /u/)
                     val form1 = when {
-                        t < 0.16f -> 380f + (t / 0.16f) * 240f
-                        t < 0.48f -> 620f + ((t - 0.16f) / 0.32f) * 390f
-                        else -> 1010f - ((t - 0.48f) / 0.52f) * 530f
+                        u < 0.18f -> 320f + (u / 0.18f) * 380f  // Nasal resonance 320 -> 700Hz
+                        u < 0.58f -> 700f + ((u - 0.18f) / 0.40f) * 240f // Open vowel 700 -> 940Hz
+                        else -> 940f - ((u - 0.58f) / 0.42f) * 480f // Rounded vowel back to 460Hz
                     }
                     val form2 = when {
-                        t < 0.16f -> 1850f + (t / 0.16f) * 220f
-                        t < 0.48f -> 2070f - ((t - 0.16f) / 0.32f) * 720f
-                        else -> 1350f - ((t - 0.48f) / 0.52f) * 440f
+                        u < 0.18f -> 1200f + (u / 0.18f) * 450f
+                        u < 0.58f -> 1650f + sin(((u - 0.18f) / 0.40f) * Math.PI).toFloat() * 380f
+                        else -> 2030f - ((u - 0.58f) / 0.42f) * 750f
                     }
-                    val form3 = 2850f - t * 320f
+                    val form3 = 2750f - u * 400f
 
-                    if (i % 16 == 0) {
-                        f1.configureBandpass(form1, 6.2f, sampleRate.toFloat())
-                        f2.configureBandpass(form2, 8.0f, sampleRate.toFloat())
-                        f3.configureBandpass(form3, 10.5f, sampleRate.toFloat())
+                    if (i % 14 == 0) {
+                        f1.configureBandpass(form1, 5.5f, sampleRate.toFloat())
+                        f2.configureBandpass(form2, 7.2f, sampleRate.toFloat())
+                        f3.configureBandpass(form3, 9.5f, sampleRate.toFloat())
                     }
 
-                    val filtered = f1.process(excitation) * 0.90f +
-                        f2.process(excitation) * 0.56f +
-                        f3.process(excitation) * 0.24f +
-                        excitation * 0.10f
+                    val filtered = f1.process(excitation) * 0.95f +
+                        f2.process(excitation) * 0.62f +
+                        f3.process(excitation) * 0.28f +
+                        excitation * 0.08f
 
-                    val attack = (t / 0.07f).coerceIn(0f, 1f)
-                    val release = ((1f - t) / 0.22f).coerceIn(0f, 1f)
+                    val attack = (u / 0.08f).coerceIn(0f, 1f)
+                    val release = ((1f - u) / 0.24f).coerceIn(0f, 1f)
                     val env = sin(attack * Math.PI * 0.5).toFloat() *
                         sin(release * Math.PI * 0.5).toFloat() *
-                        (1f - 0.18f * maxOf(0f, t - 0.45f))
+                        (1f - 0.12f * maxOf(0f, u - 0.65f))
+
                     val s = filtered * env
                     raw[i] = s
                     val a = kotlin.math.abs(s)
                     if (a > maxAbs) maxAbs = a
                 }
-                val norm = 0.84f / maxAbs
+                val norm = 0.88f / maxAbs
                 for (i in 0 until numSamples) {
                     pcm[i] = (raw[i] * norm * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
@@ -283,35 +287,44 @@ object UiSoundPlayer {
         soundScope.launch {
             try {
                 val sampleRate = 22050
-                val durationMs = 680
+                val durationMs = 820
                 val numSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(numSamples)
-                val f1 = BiquadFormant().apply { configureBandpass(280f, 4.5f, sampleRate.toFloat()) }
-                val f2 = BiquadFormant().apply { configureBandpass(840f, 5.5f, sampleRate.toFloat()) }
-                val hissFilter = BiquadFormant().apply { configureBandpass(2350f, 2.2f, sampleRate.toFloat()) }
+                // Real feline purr/grumble features dual harmonic resonance + 26Hz amplitude modulation (inhalation/exhalation cycle)
+                val f1 = BiquadFormant().apply { configureBandpass(240f, 3.8f, sampleRate.toFloat()) }
+                val f2 = BiquadFormant().apply { configureBandpass(780f, 4.8f, sampleRate.toFloat()) }
+                val hissFilter = BiquadFormant().apply { configureBandpass(2200f, 2.0f, sampleRate.toFloat()) }
                 var phase = 0.0
                 val raw = FloatArray(numSamples)
                 var maxAbs = 0.001f
 
                 for (i in 0 until numSamples) {
-                    val t = i.toFloat() / numSamples
-                    // Throaty feline growl with 25Hz arytenoid trill + aspirated hiss edge
-                    val trill = 0.55f + 0.45f * sin(2.0 * Math.PI * 25.0 * t).toFloat()
-                    val f0 = 86f - 18f * t + sin(2.0 * Math.PI * 25.0 * t).toFloat() * 7f
+                    val u = (i.toFloat() / numSamples).coerceIn(0f, 1f)
+                    val tSec = i.toFloat() / sampleRate
+
+                    // 26Hz feline purr frequency modulation (dual air-stream harmonic cycle)
+                    val purrMod = 0.45f + 0.55f * kotlin.math.abs(sin(2.0 * Math.PI * 26.0 * tSec).toFloat())
+                    val breathMod = 0.8f + 0.2f * sin(2.0 * Math.PI * 2.2 * tSec).toFloat()
+
+                    val f0 = 74f + sin(2.0 * Math.PI * 26.0 * tSec).toFloat() * 12f
                     phase += f0 / sampleRate
                     val cyc = phase - kotlin.math.floor(phase)
-                    val glottal = (1.0 - 2.0 * cyc).toFloat() * 0.7f + sin(2.0 * Math.PI * cyc).toFloat() * 0.3f
+                    val glottal = (1.0 - 2.0 * cyc).toFloat() * 0.75f + sin(2.0 * Math.PI * cyc).toFloat() * 0.25f
+
                     val breath = Random.nextFloat() * 2f - 1f
-                    val throaty = f1.process(glottal) * 0.95f + f2.process(glottal) * 0.55f
-                    val snarlHiss = hissFilter.process(breath) * (0.28f + 0.25f * sin(Math.PI * t).toFloat())
-                    val env = sin((t / 0.10f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat() *
-                        sin(((1f - t) / 0.18f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat()
-                    val s = (throaty * trill + snarlHiss) * env
+                    val throaty = f1.process(glottal) * 1.0f + f2.process(glottal) * 0.60f
+                    val snarlHiss = hissFilter.process(breath) * 0.22f
+
+                    val attack = (u / 0.12f).coerceIn(0f, 1f)
+                    val release = ((1f - u) / 0.18f).coerceIn(0f, 1f)
+                    val env = sin(attack * Math.PI * 0.5).toFloat() * sin(release * Math.PI * 0.5).toFloat()
+
+                    val s = (throaty * purrMod + snarlHiss) * breathMod * env
                     raw[i] = s
                     val a = kotlin.math.abs(s)
                     if (a > maxAbs) maxAbs = a
                 }
-                val norm = 0.84f / maxAbs
+                val norm = 0.86f / maxAbs
                 for (i in 0 until numSamples) {
                     pcm[i] = (raw[i] * norm * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
@@ -326,7 +339,7 @@ object UiSoundPlayer {
         soundScope.launch {
             try {
                 val sampleRate = 22050
-                val durationMs = 460
+                val durationMs = 520
                 val numSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(numSamples)
                 val f1 = BiquadFormant()
@@ -336,36 +349,42 @@ object UiSoundPlayer {
                 var maxAbs = 0.001f
 
                 for (i in 0 until numSamples) {
-                    val t = i.toFloat() / numSamples
-                    // Classic feline rolled "mrrrp-OW?!" curious wide-eyed chirp
-                    val isTrillPart = t < 0.30f
-                    val f0 = if (isTrillPart) {
-                        480f + (t / 0.30f) * 260f
+                    val u = (i.toFloat() / numSamples).coerceIn(0f, 1f)
+                    // Feline surprise chirp / "mrr-OW!" vocalization with upward frequency swoops
+                    val isTrill = u < 0.35f
+                    val f0 = if (isTrill) {
+                        450f + (u / 0.35f) * 320f
                     } else {
-                        val u = (t - 0.30f) / 0.70f
-                        740f + 460f * sin(u * Math.PI * 0.65).toFloat()
+                        val rel = (u - 0.35f) / 0.65f
+                        770f + 350f * sin(rel * Math.PI * 0.75).toFloat()
                     }
+
                     phase += f0 / sampleRate
                     val cyc = phase - kotlin.math.floor(phase)
-                    val glottal = if (cyc < 0.68) sin(Math.PI * cyc / 0.68).toFloat() else -0.35f
-                    val trillMod = if (isTrillPart) (0.60f + 0.40f * sin(2.0 * Math.PI * 31.0 * t).toFloat()) else 1f
-                    if (i % 16 == 0) {
-                        val form1 = if (isTrillPart) 540f else 620f + ((t - 0.30f) / 0.70f) * 500f
-                        val form2 = if (isTrillPart) 1650f else 1750f + ((t - 0.30f) / 0.70f) * 520f
-                        f1.configureBandpass(form1, 6.5f, sampleRate.toFloat())
-                        f2.configureBandpass(form2, 8.2f, sampleRate.toFloat())
+                    val glottal = if (cyc < 0.62) sin(Math.PI * cyc / 0.62).toFloat() * 0.95f else -0.25f
+
+                    if (i % 14 == 0) {
+                        val form1 = if (isTrill) 520f else 680f + ((u - 0.35f) / 0.65f) * 420f
+                        val form2 = if (isTrill) 1580f else 1850f + ((u - 0.35f) / 0.65f) * 480f
+                        f1.configureBandpass(form1, 6.0f, sampleRate.toFloat())
+                        f2.configureBandpass(form2, 7.8f, sampleRate.toFloat())
                     }
-                    val breath = (Random.nextFloat() * 2f - 1f) * 0.07f
+
+                    val breath = (Random.nextFloat() * 2f - 1f) * 0.08f
                     val exc = glottal + breath
-                    val shaped = f1.process(exc) * 0.90f + f2.process(exc) * 0.55f + exc * 0.10f
-                    val env = sin((t / 0.06f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat() *
-                        sin(((1f - t) / 0.20f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat()
+                    val shaped = f1.process(exc) * 0.92f + f2.process(exc) * 0.58f + exc * 0.12f
+                    val trillMod = if (isTrill) (0.65f + 0.35f * sin(2.0 * Math.PI * 34.0 * (i.toFloat() / sampleRate)).toFloat()) else 1f
+
+                    val attack = (u / 0.05f).coerceIn(0f, 1f)
+                    val release = ((1f - u) / 0.22f).coerceIn(0f, 1f)
+                    val env = sin(attack * Math.PI * 0.5).toFloat() * sin(release * Math.PI * 0.5).toFloat()
+
                     val s = shaped * trillMod * env
                     raw[i] = s
                     val a = kotlin.math.abs(s)
                     if (a > maxAbs) maxAbs = a
                 }
-                val norm = 0.84f / maxAbs
+                val norm = 0.88f / maxAbs
                 for (i in 0 until numSamples) {
                     pcm[i] = (raw[i] * norm * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
