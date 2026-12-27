@@ -102,8 +102,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import coil.compose.AsyncImage
 import com.example.data.ChecklistItem
+import com.example.ui.components.BentoAsyncImage
 import com.example.data.NoteBlock
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.SolarYellow
@@ -612,7 +612,7 @@ fun ImageSlideBlockCard(
                             colorFilter = filter,
                             modifier = Modifier.fillMaxWidth().then(heightMod).then(blurMod)
                         )
-                        else -> AsyncImage(
+                        else -> BentoAsyncImage(
                             model = File(ref),
                             contentDescription = block.caption.ifBlank { "Note image" },
                             contentScale = scaleMode,

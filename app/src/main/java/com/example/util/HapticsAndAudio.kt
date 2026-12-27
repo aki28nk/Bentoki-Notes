@@ -192,6 +192,106 @@ object UiSoundPlayer {
         }
     }
 
+    fun playCatMeow() {
+        soundScope.launch {
+            try {
+                val sampleRate = 22050
+                val durationMs = 410
+                val numSamples = (sampleRate * durationMs) / 1000
+                val pcm = ShortArray(numSamples)
+                var phase = 0.0
+                for (i in 0 until numSamples) {
+                    val t = i.toFloat() / numSamples
+                    // Melodic "mee-oww" formant contour: 460Hz -> 930Hz peak -> 490Hz glide
+                    val pitch = when {
+                        t < 0.28f -> {
+                            val u = t / 0.28f
+                            460f + 470f * sin(u * Math.PI * 0.5).toFloat()
+                        }
+                        else -> {
+                            val u = (t - 0.28f) / 0.72f
+                            930f - 440f * (u * u * (3f - 2f * u))
+                        }
+                    } + sin(2.0 * Math.PI * 6.5 * t).toFloat() * 14f
+                    val env = sin(Math.PI * (t / 0.08f).coerceAtMost(1f)).toFloat() *
+                        exp(-maxOf(0f, t - 0.22f) * 2.5f) *
+                        (1f - t * 0.25f)
+                    phase += (2.0 * Math.PI * pitch) / sampleRate
+                    val nasal = sin(phase) * 0.54 + sin(phase * 2.0) * 0.30 + sin(phase * 3.0) * 0.16
+                    val sample = nasal.toFloat() * env * 0.42f
+                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                writeAndPlay(pcm, sampleRate, durationMs)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun playCatGrrrr() {
+        soundScope.launch {
+            try {
+                val sampleRate = 22050
+                val durationMs = 460
+                val numSamples = (sampleRate * durationMs) / 1000
+                val pcm = ShortArray(numSamples)
+                var phase = 0.0
+                var lpNoise = 0f
+                for (i in 0 until numSamples) {
+                    val t = i.toFloat() / numSamples
+                    val baseFreq = 92f - 16f * t
+                    phase += (2.0 * Math.PI * baseFreq) / sampleRate
+                    // 26 Hz feline trill flutter + gritty upper harmonics
+                    val trill = 0.58f + 0.42f * sin(2.0 * Math.PI * 26.0 * t).toFloat()
+                    val env = sin(Math.PI * (t / 0.12f).coerceAtMost(1f)).toFloat() *
+                        exp(-maxOf(0f, t - 0.35f) * 2.8f)
+                    val white = Random.nextFloat() * 2f - 1f
+                    lpNoise = lpNoise * 0.80f + white * 0.20f
+                    val growlHarm = sin(phase) * 0.45 + sin(phase * 2.0) * 0.32 + sin(phase * 3.0) * 0.18
+                    val sample = ((growlHarm.toFloat() * 0.78f + lpNoise * 0.26f) * trill * env * 0.46f)
+                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                writeAndPlay(pcm, sampleRate, durationMs)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun playCatBigEye() {
+        soundScope.launch {
+            try {
+                val sampleRate = 22050
+                val durationMs = 270
+                val numSamples = (sampleRate * durationMs) / 1000
+                val pcm = ShortArray(numSamples)
+                var phase = 0.0
+                var sparklePhase = 0.0
+                for (i in 0 until numSamples) {
+                    val t = i.toFloat() / numSamples
+                    // Wide-eyed cartoon "BWOING-POP!" upward pitch jump + bright eye-shine sparkle
+                    val popFreq = if (t < 0.55f) {
+                        val u = t / 0.55f
+                        320f + 1180f * (u * u)
+                    } else {
+                        1500f - 140f * ((t - 0.55f) / 0.45f)
+                    }
+                    phase += (2.0 * Math.PI * popFreq) / sampleRate
+                    sparklePhase += (2.0 * Math.PI * 1975.5) / sampleRate
+                    val popEnv = sin(Math.PI * (t / 0.06f).coerceAtMost(1f)).toFloat() * exp(-t * 3.6f)
+                    val sparkleEnv = if (t > 0.42f) exp(-(t - 0.42f) * 9.5f) else 0f
+                    val popWave = (sin(phase) * 0.74 + sin(phase * 2.0) * 0.26).toFloat() * popEnv
+                    val sparkleWave = (sin(sparklePhase) * 0.65 + sin(sparklePhase * 1.5) * 0.35).toFloat() * sparkleEnv
+                    val sample = (popWave * 0.38f + sparkleWave * 0.28f)
+                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                }
+                writeAndPlay(pcm, sampleRate, durationMs)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun playTrashCrumple() = withContext(Dispatchers.IO) {
         if (!enabled) return@withContext
         try {

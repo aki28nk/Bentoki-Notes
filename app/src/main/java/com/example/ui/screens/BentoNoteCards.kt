@@ -73,8 +73,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.NoteDocument
+import com.example.ui.components.BentoAsyncImage
 import com.example.ui.components.RelativeTimeLabel
 import com.example.ui.theme.CoralCompletedText
 import com.example.ui.theme.SolarYellow
@@ -487,10 +487,11 @@ fun BentoNoteCard(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            localFile != null && localFile.exists() -> AsyncImage(
+                            localFile != null && localFile.exists() -> BentoAsyncImage(
                                 model = localFile,
                                 contentDescription = note.title,
                                 contentScale = ContentScale.Crop,
+                                maxSide = 720,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

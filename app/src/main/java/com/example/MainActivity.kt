@@ -19,6 +19,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -54,6 +55,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.AiRepository
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOutUser
+import com.example.data.AppPreferences
 import com.example.data.ChecklistItem
 import com.example.data.GuestWorkspaceSeed
 import com.example.data.MoonshipPreferences
@@ -85,6 +87,7 @@ import com.example.ui.screens.SocialScreen
 import com.example.ui.screens.TrashScreen
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.MoonshipTheme
+import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.WarmCream
 import com.example.ui.theme.parseHexColor
 import com.example.util.HapticFeedbackManager
@@ -143,9 +146,10 @@ private fun MoonshipAppRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { MoonshipPreferences(context.applicationContext) }
-    val prefs by preferences.preferencesFlow.collectAsStateWithLifecycle(
-        initialValue = com.example.data.AppPreferences()
+    val prefsOrNull by preferences.preferencesFlow.collectAsStateWithLifecycle(
+        initialValue = null
     )
+    val prefs = prefsOrNull ?: AppPreferences()
     val haptics = remember(context) { HapticFeedbackManager(context.applicationContext, prefs.hapticsEnabled) }
     haptics.enabled = prefs.hapticsEnabled
     UiSoundPlayer.enabled = prefs.hapticsEnabled
@@ -159,6 +163,7 @@ private fun MoonshipAppRoot() {
             } else null
         )
     }
+    var guestSessionActive by rememberSaveable { mutableStateOf(false) }
     var checkedAutoSignIn by remember { mutableStateOf(false) }
 
     DisposableEffect(firebaseReady) {
@@ -189,8 +194,11 @@ private fun MoonshipAppRoot() {
     }
 
     LaunchedEffect(currentUser) {
-        if (currentUser != null && prefs.guestMode) {
-            preferences.setGuestMode(false)
+        if (currentUser != null) {
+            guestSessionActive = false
+            if (prefs.guestMode) {
+                preferences.setGuestMode(false)
+            }
         }
     }
 
@@ -209,23 +217,28 @@ private fun MoonshipAppRoot() {
         LocalGlassConfig provides glassConfig
     ) {
         MoonshipTheme(darkTheme = prefs.darkTheme, fontKey = prefs.appFont) {
-            // First-time-only Matrix + Apple "hello" intro (never shown in menu, never repeated!)
-            if (!prefs.introSeen) {
+            if (prefsOrNull == null) {
+                Box(modifier = Modifier.fillMaxSize().background(ObsidianCanvas))
+            } else if (!prefs.introSeen) {
+                // First-time-only Matrix + Apple "hello" intro (never shown in menu, never repeated!)
                 MatrixIntroScreen(
                     onFinished = {
                         scope.launch {
-                            preferences.setGuestMode(!firebaseReady)
                             preferences.setIntroSeen(true)
                         }
                     }
                 )
-            } else if (firebaseReady && currentUser == null && !prefs.guestMode) {
+            } else if (currentUser == null && !guestSessionActive) {
                 AuthScreen(
                     onAuthSuccess = {
+                        guestSessionActive = false
                         scope.launch { preferences.setGuestMode(false) }
-                        currentUser = try { Firebase.auth.currentUser } catch (_: Exception) { null }
+                        currentUser = if (firebaseReady) {
+                            try { Firebase.auth.currentUser } catch (_: Exception) { null }
+                        } else null
                     },
                     onContinueAsGuest = {
+                        guestSessionActive = true
                         scope.launch { preferences.setGuestMode(true) }
                     }
                 )
@@ -239,12 +252,14 @@ private fun MoonshipAppRoot() {
                         firebaseReady = firebaseReady,
                         preferences = preferences,
                         onAuthUpgraded = {
+                            guestSessionActive = false
                             scope.launch { preferences.setGuestMode(false) }
                             currentUser = if (firebaseReady) {
                                 try { Firebase.auth.currentUser } catch (_: Exception) { null }
                             } else null
                         },
                         onExitGuest = {
+                            guestSessionActive = false
                             scope.launch { preferences.setGuestMode(false) }
                         }
                     )

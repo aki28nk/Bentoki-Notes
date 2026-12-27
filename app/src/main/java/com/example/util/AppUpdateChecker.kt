@@ -42,13 +42,13 @@ object AppUpdateChecker {
     val BUILT_IN_WHATS_NEW: List<WhatsNewEntry> = listOf(
         WhatsNewEntry(
             version = "v${BuildConfig.VERSION_NAME}",
-            title = "Bentoki Notes Update & Typing Fix",
+            title = "Bentoki Notes Slim, Fast & Sound-Reactive",
             highlights = listOf(
-                "Updated Dashboard header to Bentoki Notes and quick-create label to Notes",
-                "Fixed typing & keyboard focus inside newly created and existing notes",
-                "Fixed APK builds when Firebase config is absent during CI compilation",
-                "In-app updates now check and notify directly through Settings (no GitHub redirect)",
-                "Simple box-free draggable stickers and smoother app-wide rendering"
+                "Always opens to the Google Sign-In & Guest connection screen when unauthenticated",
+                "Major APK size optimization with R8 shrinking and compressed visual assets",
+                "Interactive ASCII cat mood pill now plays Meow, Grrrr, and Big Eye sounds on tap",
+                "Updated Dashboard header to Bentoki Notes and typing focus inside notes",
+                "In-app updates check and notify directly through Settings"
             )
         ),
         WhatsNewEntry(

@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,6 +106,7 @@ import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SolarYellow
 import com.example.ui.theme.WarmCream
 import com.example.util.LocalHaptics
+import com.example.util.UiSoundPlayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -124,6 +127,7 @@ private enum class CatMood {
     PURRING,
     SLEEPY,
     SKEPTICAL,
+    BIG_EYES,
     UNLOCKED
 }
 
@@ -167,6 +171,7 @@ fun DeveloperCatDialog(
     var isUnlocked by remember { mutableStateOf(false) }
     var purrUntilSec by remember { mutableFloatStateOf(-1f) }
     var startledUntilSec by remember { mutableFloatStateOf(-1f) }
+    var bigEyesUntilSec by remember { mutableFloatStateOf(-1f) }
     var typingUntilSec by remember { mutableFloatStateOf(-1f) }
     var lastInteractionSec by remember { mutableFloatStateOf(0f) }
 
@@ -189,6 +194,7 @@ fun DeveloperCatDialog(
 
     var lastParticleSpawn by remember { mutableFloatStateOf(0f) }
     var petCount by remember { mutableIntStateOf(0) }
+    var catSoundStep by remember { mutableIntStateOf(0) }
     var statusRippleText by remember { mutableStateOf<String?>(null) }
     var statusRippleStamp by remember { mutableLongStateOf(0L) }
 
@@ -285,6 +291,7 @@ fun DeveloperCatDialog(
             // Update floating ASCII particle pool
             val moodNow = when {
                 isUnlocked -> CatMood.UNLOCKED
+                simTime < bigEyesUntilSec -> CatMood.BIG_EYES
                 simTime < startledUntilSec -> CatMood.SKEPTICAL
                 simTime < purrUntilSec -> CatMood.PURRING
                 simTime < typingUntilSec -> CatMood.CURIOUS
@@ -294,6 +301,7 @@ fun DeveloperCatDialog(
 
             val spawnInterval = when (moodNow) {
                 CatMood.UNLOCKED -> 0.07f
+                CatMood.BIG_EYES -> 0.14f
                 CatMood.PURRING -> 0.16f
                 CatMood.SKEPTICAL -> 0.18f
                 CatMood.SLEEPY -> 0.85f
@@ -361,6 +369,21 @@ fun DeveloperCatDialog(
                             )
                         )
                     }
+                    CatMood.BIG_EYES -> {
+                        val glyphs = charArrayOf('O', '✦', '!', '°', '*')
+                        particles.add(
+                            AsciiParticle(
+                                x = 9f + Random.nextFloat() * 24f,
+                                y = 5f + Random.nextFloat() * 4f,
+                                vx = (Random.nextFloat() - 0.5f) * 4.8f,
+                                vy = -(3.4f + Random.nextFloat() * 2.2f),
+                                glyph = glyphs[Random.nextInt(glyphs.size)],
+                                age = 0f,
+                                maxAge = 1.1f,
+                                role = ROLE_SPARK
+                            )
+                        )
+                    }
                     else -> {
                         val glyphs = charArrayOf('·', '.', '˙', '*')
                         particles.add(
@@ -404,6 +427,7 @@ fun DeveloperCatDialog(
 
     val activeMood = when {
         isUnlocked -> CatMood.UNLOCKED
+        simTime < bigEyesUntilSec -> CatMood.BIG_EYES
         simTime < startledUntilSec -> CatMood.SKEPTICAL
         simTime < purrUntilSec -> CatMood.PURRING
         simTime < typingUntilSec -> CatMood.CURIOUS
@@ -414,6 +438,7 @@ fun DeveloperCatDialog(
     val primaryGlowColor by animateColorAsState(
         targetValue = when (activeMood) {
             CatMood.UNLOCKED -> MintCream
+            CatMood.BIG_EYES -> Color(0xFF7CE8FF)
             CatMood.PURRING -> SolarYellow
             CatMood.SKEPTICAL -> CoralTerracotta
             CatMood.SLEEPY -> Color(0xFF8FB8D8)
@@ -426,17 +451,86 @@ fun DeveloperCatDialog(
 
     val moodBadgeText = when (activeMood) {
         CatMood.UNLOCKED -> "ACCESS GRANTED · CELEBRATING"
+        CatMood.BIG_EYES -> "O_O BIG EYE · WIDE AWAKE!"
         CatMood.PURRING -> "*PURRRR…* · PETTED ×$petCount"
-        CatMood.SKEPTICAL -> "ALERT · INVALID CODE"
+        CatMood.SKEPTICAL -> "ALERT · GRRRR!"
         CatMood.SLEEPY -> "NAP MODE · ZZZ"
         CatMood.CURIOUS -> "TRACKING · WATCHING INPUT"
-        CatMood.IDLE -> "IDLE · BREATHING LIVE"
+        CatMood.IDLE -> "IDLE · TAP FOR CAT SOUND ♪"
+    }
+
+    fun triggerMoodSoundClick() {
+        if (isUnlocked) return
+        lastInteractionSec = simTime
+        val currentStep = catSoundStep % 3
+        catSoundStep = (catSoundStep + 1) % 3
+        when (currentStep) {
+            0 -> {
+                startledUntilSec = -1f
+                bigEyesUntilSec = -1f
+                purrUntilSec = simTime + 2.2f
+                statusRippleText = "MEOW~! ♪  ·  NEXT: GRRRR"
+                UiSoundPlayer.playCatMeow()
+                haptics.tap()
+            }
+            1 -> {
+                purrUntilSec = -1f
+                bigEyesUntilSec = -1f
+                startledUntilSec = simTime + 2.0f
+                statusRippleText = "GRRRR…!  ·  NEXT: BIG EYE"
+                UiSoundPlayer.playCatGrrrr()
+                haptics.snapDelete()
+                scope.launch {
+                    val offsets = listOf(-10f, 10f, -7f, 7f, -4f, 4f, 0f)
+                    for (ox in offsets) {
+                        screenShakeX.animateTo(ox, tween(35))
+                    }
+                }
+            }
+            else -> {
+                purrUntilSec = -1f
+                startledUntilSec = -1f
+                bigEyesUntilSec = simTime + 2.4f
+                statusRippleText = "O_O BIG EYE!!  ·  NEXT: MEOW"
+                UiSoundPlayer.playCatBigEye()
+                haptics.success()
+            }
+        }
+        statusRippleStamp = System.currentTimeMillis()
+        scope.launch {
+            pulseScale.snapTo(0.91f)
+            pulseScale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 440f))
+        }
+        repeat(6) { idx ->
+            particles.add(
+                AsciiParticle(
+                    x = 11f + idx * 4f + Random.nextFloat() * 2f,
+                    y = 5f + Random.nextFloat() * 3f,
+                    vx = (Random.nextFloat() - 0.5f) * 5.2f,
+                    vy = -(3.4f + Random.nextFloat() * 2.5f),
+                    glyph = when (currentStep) {
+                        0 -> if (idx % 2 == 0) '♪' else '♥'
+                        1 -> if (idx % 2 == 0) '!' else '#'
+                        else -> if (idx % 2 == 0) 'O' else '✦'
+                    },
+                    age = 0f,
+                    maxAge = 1.3f,
+                    role = when (currentStep) {
+                        0 -> ROLE_NOSE_EAR
+                        1 -> ROLE_ALERT
+                        else -> ROLE_SPARK
+                    }
+                )
+            )
+        }
     }
 
     fun triggerPet() {
         if (isUnlocked) return
         petCount += 1
         lastInteractionSec = simTime
+        bigEyesUntilSec = -1f
+        startledUntilSec = -1f
         purrUntilSec = simTime + 2.6f
         statusRippleText = when {
             petCount % 4 == 0 -> "*mrrp!* ♥"
@@ -719,6 +813,7 @@ fun DeveloperCatDialog(
                             pulseScale = pulseScale.value,
                             availableWidth = totalW * 0.56f,
                             availableHeight = totalH * 0.72f,
+                            onMoodBadgeClick = ::triggerMoodSoundClick,
                             onPet = ::triggerPet,
                             onGazeChange = { nx, ny, aiming ->
                                 isUserAiming = aiming
@@ -770,6 +865,7 @@ fun DeveloperCatDialog(
                             pulseScale = pulseScale.value,
                             availableWidth = totalW - 24.dp,
                             availableHeight = (totalH * 0.50f).coerceAtLeast(240.dp),
+                            onMoodBadgeClick = ::triggerMoodSoundClick,
                             onPet = ::triggerPet,
                             onGazeChange = { nx, ny, aiming ->
                                 isUserAiming = aiming
@@ -820,6 +916,7 @@ private fun AsciiCatStage(
     pulseScale: Float,
     availableWidth: androidx.compose.ui.unit.Dp,
     availableHeight: androidx.compose.ui.unit.Dp,
+    onMoodBadgeClick: () -> Unit,
     onPet: () -> Unit,
     onGazeChange: (Float, Float, Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -857,16 +954,22 @@ private fun AsciiCatStage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Live state readout chip
+            // Live clickable state readout chip (cycles Meow -> Grrrr -> Big Eye sound)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .padding(bottom = 10.dp)
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
-                    .background(Color(0xFF0A1210).copy(alpha = 0.72f))
-                    .border(1.dp, accentColor.copy(alpha = 0.30f), CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .background(Color(0xFF0A1210).copy(alpha = 0.78f))
+                    .border(1.dp, accentColor.copy(alpha = 0.44f), CircleShape)
+                    .clickable(
+                        onClickLabel = "Play ASCII cat sound effect",
+                        onClick = onMoodBadgeClick
+                    )
+                    .testTag("developer_cat_mood_text")
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -924,8 +1027,8 @@ private fun AsciiCatStage(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Tap the cat to pet  ·  Drag anywhere to guide its gaze",
-                color = WarmCream.copy(alpha = 0.48f),
+                text = "Tap text above for sounds  ·  Tap cat to pet  ·  Drag gaze",
+                color = WarmCream.copy(alpha = 0.52f),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,
                     letterSpacing = 0.3.sp
@@ -1101,7 +1204,11 @@ private fun buildRealisticCatAscii(
     // Core kinematic motion signals
     val breath = sin(time * (if (mood == CatMood.PURRING) 4.2f else if (mood == CatMood.SLEEPY) 1.1f else 1.85f))
     val purrVib = if (mood == CatMood.PURRING) (sin(time * 42f) * 0.45f).roundToInt() else 0
-    val jumpDy = if (mood == CatMood.UNLOCKED) -(abs(sin(time * 6.5f)) * 2.0f).roundToInt() else 0
+    val jumpDy = when (mood) {
+        CatMood.UNLOCKED -> -(abs(sin(time * 6.5f)) * 2.0f).roundToInt()
+        CatMood.BIG_EYES -> -1
+        else -> 0
+    }
     val headShiftX = when (mood) {
         CatMood.SKEPTICAL -> (sin(time * 32f) * 0.7f).roundToInt()
         CatMood.CURIOUS -> (gazeX * 0.8f).roundToInt()
@@ -1128,6 +1235,7 @@ private fun buildRealisticCatAscii(
     // 2. Articulated sinuous tail behind/beside right haunch (parametric wave!)
     val tailSpeed = when (mood) {
         CatMood.UNLOCKED -> 5.8f
+        CatMood.BIG_EYES -> 7.2f
         CatMood.PURRING -> 3.8f
         CatMood.SKEPTICAL -> 9.0f
         CatMood.SLEEPY -> 0.85f
@@ -1135,12 +1243,13 @@ private fun buildRealisticCatAscii(
     }
     val tailAmp = when (mood) {
         CatMood.UNLOCKED -> 2.6f
+        CatMood.BIG_EYES -> 2.0f
         CatMood.PURRING -> 2.2f
         CatMood.SKEPTICAL -> 1.1f
         CatMood.SLEEPY -> 0.8f
         else -> 1.8f
     }
-    val isPuffed = mood == CatMood.SKEPTICAL
+    val isPuffed = mood == CatMood.SKEPTICAL || mood == CatMood.BIG_EYES
     val tailRole = if (isPuffed) ROLE_ALERT else ROLE_TAIL
     val tailSamples = 30
     for (i in 0..tailSamples) {
@@ -1285,6 +1394,18 @@ private fun buildRealisticCatAscii(
             putStr(hx - 10, 10 + hy, "///", ROLE_NOSE_EAR)
             putStr(hx + 8, 10 + hy, "///", ROLE_NOSE_EAR)
         }
+        mood == CatMood.BIG_EYES -> {
+            // Giant wide-open startled glowing eyes!
+            putStr(leftEyeCenterX - 2, eyeY - 1, "/OOO\\", ROLE_EYE_IRIS)
+            putChar(leftEyeCenterX - 1, eyeY - 1, '*', ROLE_SPARK)
+            putStr(leftEyeCenterX - 2, eyeY, "\\(O)/", ROLE_EYE_IRIS)
+            putChar(leftEyeCenterX, eyeY, '✦', ROLE_SPARK)
+
+            putStr(rightEyeCenterX - 2, eyeY - 1, "/OOO\\", ROLE_EYE_IRIS)
+            putChar(rightEyeCenterX - 1, eyeY - 1, '*', ROLE_SPARK)
+            putStr(rightEyeCenterX - 2, eyeY, "\\(O)/", ROLE_EYE_IRIS)
+            putChar(rightEyeCenterX, eyeY, '✦', ROLE_SPARK)
+        }
         mood == CatMood.SKEPTICAL -> {
             // Narrowed skeptical airplane-ear glare
             putStr(leftEyeCenterX - 2, eyeY - 1, "\\____", ROLE_ALERT)
@@ -1320,6 +1441,7 @@ private fun buildRealisticCatAscii(
     putStr(hx, 11 + hy, "▼", ROLE_NOSE_EAR)
     val mouthStr = when (mood) {
         CatMood.UNLOCKED -> "╰w╯"
+        CatMood.BIG_EYES -> " O "
         CatMood.PURRING -> "╰ω╯"
         CatMood.SKEPTICAL -> "╭─╮"
         CatMood.SLEEPY -> " ─ "
@@ -1369,6 +1491,20 @@ private fun buildRealisticCatAscii(
             Color(0xFF452424),
             CoralTerracotta.copy(alpha = 0.8f),
             Color(0xFFFF7A6A)
+        )
+        CatMood.BIG_EYES -> arrayOf(
+            Color.Transparent,
+            Color(0xFF2B6073),
+            Color(0xFF8BE2FA),
+            Color(0xFFE6FAFF),
+            Color(0xFFFF9B88),
+            Color(0xFF7CE8FF),
+            Color.White,
+            Color(0xFFCFF4FF),
+            Color(0xFF56C9EC),
+            Color(0xFF1F3C47),
+            Color(0xFF7CE8FF).copy(alpha = 0.85f),
+            CoralTerracotta
         )
         else -> arrayOf(
             Color.Transparent,

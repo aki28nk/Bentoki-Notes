@@ -79,7 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
 import com.example.ai.AiRepository
 import com.example.ui.theme.CoralTerracotta
 import com.example.ui.theme.SolarYellow
@@ -265,7 +264,7 @@ fun ImageCropDialog(
                                     modifier = imgMod
                                 )
                             } else {
-                                AsyncImage(
+                                BentoAsyncImage(
                                     model = File(sourceRef),
                                     contentDescription = "Crop preview",
                                     contentScale = ContentScale.Fit,

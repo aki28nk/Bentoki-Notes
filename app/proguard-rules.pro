@@ -1,21 +1,28 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Bentoki Notes R8 / ProGuard keep rules
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep @Keep classes, Firestore document models, and update metadata models
+-keep @androidx.annotation.Keep class * { *; }
+-keep class com.example.data.** { *; }
+-keep class com.example.util.AppUpdateInfo { *; }
+-keep class com.example.util.WhatsNewEntry { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Firestore PropertyName & Parcelable members
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName <fields>;
+    @com.google.firebase.firestore.PropertyName <methods>;
+}
+-keepnames class * implements android.os.Parcelable
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Defensive dontwarns for optional transitive JVM references
+-dontwarn javax.annotation.**
+-dontwarn sun.misc.Unsafe
+-dontwarn org.conscrypt.**
+-dontwarn io.grpc.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn org.slf4j.**
+-dontwarn java.lang.invoke.StringConcatFactory
+

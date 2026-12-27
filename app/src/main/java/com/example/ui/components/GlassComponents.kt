@@ -48,7 +48,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.util.HapticFeedbackManager
 import com.example.util.ImageStorageHelper
 import com.example.util.LocalHaptics
@@ -425,15 +424,17 @@ fun AvatarCircle(
                 contentDescription = displayName,
                 contentScale = ContentScale.Crop
             )
-            localFile != null && localFile.exists() -> AsyncImage(
+            localFile != null && localFile.exists() -> BentoAsyncImage(
                 model = localFile,
                 contentDescription = displayName,
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                maxSide = 320
             )
-            !photoRef.isNullOrBlank() && photoRef.startsWith("http") -> AsyncImage(
+            !photoRef.isNullOrBlank() && photoRef.startsWith("http") -> BentoAsyncImage(
                 model = photoRef,
                 contentDescription = displayName,
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                maxSide = 320
             )
             else -> Box(contentAlignment = Alignment.Center) {
                 Text(
