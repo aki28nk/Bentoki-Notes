@@ -46,9 +46,9 @@ object AppUpdateChecker {
             highlights = listOf(
                 "Updated Dashboard header to Bentoki Notes and quick-create label to Notes",
                 "Fixed typing & keyboard focus inside newly created and existing notes",
+                "Fixed APK builds when Firebase config is absent during CI compilation",
                 "In-app updates now check and notify directly through Settings (no GitHub redirect)",
-                "Simple box-free draggable stickers with opacity, move, and delete controls",
-                "Smoother rendering across Dashboard, Editor, Social, and Settings"
+                "Simple box-free draggable stickers and smoother app-wide rendering"
             )
         ),
         WhatsNewEntry(
