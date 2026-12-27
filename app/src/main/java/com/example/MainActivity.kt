@@ -375,11 +375,9 @@ private fun AuthenticatedMoonshipApp(
 
     val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
 
-    // Check for in-app updates pushed through Settings / Admin Center
-    LaunchedEffect(prefs.autoCheckUpdates, whatsNew?.version, whatsNew?.message) {
-        if (prefs.autoCheckUpdates) {
-            viewModel.checkForUpdates(silent = true, pushedUpdate = whatsNew)
-        }
+    // Check for in-app updates immediately on launch and when pushed updates change
+    LaunchedEffect(Unit, whatsNew?.version, whatsNew?.message) {
+        viewModel.checkForUpdates(silent = true, pushedUpdate = whatsNew)
     }
 
     LaunchedEffect(availableUpdate?.latestVersion, updateInfo?.hasUpdate) {
@@ -614,7 +612,11 @@ private fun AuthenticatedMoonshipApp(
                     scope.launch {
                         preferences.setIntroSeen(false)
                     }
-                }
+                },
+                onSimulateUpdateForTesting = {
+                    viewModel.simulateUpdateForTesting("1.9")
+                },
+                onClearSimulatedUpdate = viewModel::clearSimulatedUpdate
             )
         } else if (targetKey == "trash") {
             TrashScreen(

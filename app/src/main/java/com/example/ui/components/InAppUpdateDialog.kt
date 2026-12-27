@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NewReleases
@@ -119,6 +120,28 @@ fun InAppUpdateDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = Color(0xFF9C9CA8)
                     )
+                }
+            }
+
+            if (updateInfo.source == "testing_mode") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SolarYellow.copy(alpha = 0.15f),
+                    border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth().testTag("in_app_update_test_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.BugReport, contentDescription = null, tint = SolarYellow, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Testing Mode Simulation • Tap Download or Later to verify response",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarYellow
+                        )
+                    }
                 }
             }
 

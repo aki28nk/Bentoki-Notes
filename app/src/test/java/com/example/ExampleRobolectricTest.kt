@@ -50,16 +50,16 @@ class ExampleRobolectricTest {
     assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.5", "1.5"))
 
     val gh = com.example.util.AppUpdateInfo(
-      currentVersion = "1.5",
-      latestVersion = "1.6",
+      currentVersion = com.example.BuildConfig.VERSION_NAME,
+      latestVersion = "1.9",
       releaseNotes = "GitHub notes",
-      downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/tag/v1.6",
+      downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/tag/v1.9",
       hasUpdate = true,
-      apkAssetName = "BentokiNotes-v1.6-release.apk",
-      apkDownloadUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/download/v1.6/BentokiNotes-v1.6-release.apk"
+      apkAssetName = "BentokiNotes-v1.9-release.apk",
+      apkDownloadUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/download/v1.9/BentokiNotes-v1.9-release.apk"
     )
     val pushed = com.example.data.WhatsNewAnnouncement(
-      version = "v1.6",
+      version = "v1.9",
       title = "New Release",
       message = "Admin highlight"
     )
@@ -67,6 +67,34 @@ class ExampleRobolectricTest {
     assertTrue(merged.hasUpdate)
     assertTrue(merged.apkDownloadUrl.endsWith(".apk"))
     assertTrue(merged.releaseNotes == "Admin highlight")
+  }
+
+  @Test
+  fun `AppUpdateChecker handles v1_8 and v1_9 versions correctly`() {
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9", "1.8"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.7"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.7", "1.8"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.8"))
+  }
+
+  @Test
+  fun `defaultFirebaseOptions has required non-blank parameters for fallback`() {
+    val options = com.example.firebase.defaultFirebaseOptions
+    assertNotNull(options.applicationId)
+    assertTrue(options.applicationId.isNotBlank())
+    assertNotNull(options.apiKey)
+    assertTrue(options.apiKey.isNotBlank())
+    assertNotNull(options.projectId)
+    assertTrue(!options.projectId.isNullOrBlank())
+  }
+
+  @Test
+  fun `UiSoundPlayer cat bioacoustic methods can be invoked safely`() {
+    // Verifies synthesis algorithms execute safely
+    com.example.util.UiSoundPlayer.playCatMeow()
+    com.example.util.UiSoundPlayer.playCatGrrrr()
+    com.example.util.UiSoundPlayer.playCatBigEye()
+    assertTrue(com.example.util.UiSoundPlayer.enabled)
   }
 
   @Test

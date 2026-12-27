@@ -71,15 +71,20 @@ private fun resolveDefaultWebClientId(context: Context): String = try {
 }
 
 private fun ensureFirebaseApp(context: Context): Boolean = try {
-    if (FirebaseApp.getApps(context).isNotEmpty()) {
+    val appContext = context.applicationContext
+    if (FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.getApps(appContext).isNotEmpty()) {
         true
     } else {
-        val appContext = context.applicationContext
-        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
-            true
-        } else {
-            FirebaseApp.initializeApp(appContext) != null
+        val app = try {
+            FirebaseApp.initializeApp(appContext)
+        } catch (_: Exception) {
+            null
+        } ?: run {
+            com.example.firebase.defaultFirebaseOptions.let { options ->
+                FirebaseApp.initializeApp(appContext, options)
+            }
         }
+        app != null
     }
 } catch (e: Exception) {
     Log.e("Auth", "Failed to ensure FirebaseApp initialization", e)
@@ -105,10 +110,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
-        onUnauthenticated()
-        return
-    }
+    val clientId = resolveDefaultWebClientId(context)
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -155,10 +157,7 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Google Sign-In client ID is missing in this build. Export from AI Studio or configure GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets.")
-        return
-    }
+    val clientId = resolveDefaultWebClientId(context)
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)

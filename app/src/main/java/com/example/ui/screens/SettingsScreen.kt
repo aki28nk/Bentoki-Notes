@@ -72,8 +72,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.example.util.UiSoundPlayer
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -186,7 +188,9 @@ fun SettingsScreen(
     onOpenProfile: () -> Unit = {},
     onSaveCustomFontStrokes: (String) -> Unit = {},
     onSetDeveloperModeEnabled: (Boolean) -> Unit = {},
-    onResetWelcomeIntro: () -> Unit = {}
+    onResetWelcomeIntro: () -> Unit = {},
+    onSimulateUpdateForTesting: (() -> Unit)? = null,
+    onClearSimulatedUpdate: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -868,9 +872,87 @@ fun SettingsScreen(
                                             onClick = { haptics.tap(); onOpenUpdateDialog() },
                                             shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
-                                            modifier = Modifier.height(48.dp)
+                                            modifier = Modifier.fillMaxWidth().height(48.dp)
                                         ) {
                                             Text("View Update v${updateInfo.latestVersion}", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+
+                                    // Testing & Simulation Tools Card
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = cs.surfaceContainerHigh.copy(alpha = 0.5f),
+                                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth().testTag("testing_tools_card")
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.BugReport, contentDescription = null, tint = SolarYellow, modifier = Modifier.size(18.dp))
+                                                Text("Update & Audio Testing Tools", style = MaterialTheme.typography.titleSmall, color = cs.onSurface, fontWeight = FontWeight.Bold)
+                                            }
+                                            Text(
+                                                "Simulate update detection on launch or test feline bioacoustic models directly.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.onSurfaceVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        haptics.tap()
+                                                        onSimulateUpdateForTesting?.invoke()
+                                                        onOpenUpdateDialog()
+                                                    },
+                                                    shape = CircleShape,
+                                                    colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
+                                                    modifier = Modifier.weight(1f).height(42.dp).testTag("test_simulate_update_button")
+                                                ) {
+                                                    Text("Simulate v1.9", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                }
+                                                if (updateInfo?.source == "testing_mode") {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            haptics.tap()
+                                                            onClearSimulatedUpdate?.invoke()
+                                                        },
+                                                        shape = CircleShape,
+                                                        modifier = Modifier.weight(1f).height(42.dp)
+                                                    ) {
+                                                        Text("Clear Test", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { haptics.tap(); UiSoundPlayer.playCatMeow() },
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.weight(1f).height(38.dp)
+                                                ) {
+                                                    Text("Meow ♪", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { haptics.snapDelete(); UiSoundPlayer.playCatGrrrr() },
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.weight(1f).height(38.dp)
+                                                ) {
+                                                    Text("Grrrr…", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { haptics.success(); UiSoundPlayer.playCatBigEye() },
+                                                    shape = CircleShape,
+                                                    modifier = Modifier.weight(1f).height(38.dp)
+                                                ) {
+                                                    Text("Big Eye ✦", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
                                         }
                                     }
 

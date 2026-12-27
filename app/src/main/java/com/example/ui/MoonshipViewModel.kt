@@ -3,6 +3,7 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.ai.AiRepository
 import com.example.ai.NotesChatMessage
 import com.example.ai.NotesChatThread
@@ -394,6 +395,26 @@ class MoonshipViewModel(
             _bannerMessage.value = "You're on the latest version (v${info.currentVersion})"
         }
         _isCheckingUpdate.value = false
+    }
+
+    fun simulateUpdateForTesting(version: String = "1.9") {
+        _updateInfo.value = AppUpdateInfo(
+            currentVersion = BuildConfig.VERSION_NAME,
+            latestVersion = version,
+            releaseNotes = "Test Update v$version:\n• Immediate update gate on app launch\n• Direct 1-tap browser APK download\n• Programmatic FirebaseOptions fallback verified\n• Bioacoustic cat audio formant tests ready",
+            downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases",
+            hasUpdate = true,
+            releaseTitle = "Bentoki Notes v$version (Testing Release)",
+            apkAssetName = "BentokiNotes-v$version-release.apk",
+            apkDownloadUrl = "https://github.com/aki28nk/Bentoki-Notes/releases",
+            source = "testing_mode"
+        )
+        _bannerMessage.value = "Simulated update v$version active for testing"
+    }
+
+    fun clearSimulatedUpdate() {
+        _updateInfo.value = null
+        _bannerMessage.value = "Simulated update cleared"
     }
 
     fun createNoteAndOpen(
