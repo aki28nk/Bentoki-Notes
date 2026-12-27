@@ -73,9 +73,15 @@ private fun ensureFirebaseApp(context: Context): Boolean = try {
     if (FirebaseApp.getApps(context).isNotEmpty()) {
         true
     } else {
-        FirebaseApp.initializeApp(context.applicationContext) != null
+        val appContext = context.applicationContext
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            true
+        } else {
+            FirebaseApp.initializeApp(appContext) != null
+        }
     }
-} catch (_: Exception) {
+} catch (e: Exception) {
+    Log.e("Auth", "Failed to ensure FirebaseApp initialization", e)
     false
 }
 
