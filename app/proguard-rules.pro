@@ -17,6 +17,13 @@
     public static final ** CREATOR;
 }
 
+# Keep Firebase initialization & Credential Manager Google Sign-In classes
+-keep class com.google.firebase.provider.FirebaseInitProvider { *; }
+-keep class com.google.firebase.FirebaseApp { *; }
+-keep class com.google.firebase.FirebaseOptions { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
 # Defensive dontwarns for optional transitive JVM references
 -dontwarn javax.annotation.**
 -dontwarn sun.misc.Unsafe

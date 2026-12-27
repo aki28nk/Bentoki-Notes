@@ -69,8 +69,12 @@ private fun resolveDefaultWebClientId(context: Context): String? = try {
     null
 }
 
-private fun hasFirebaseApp(context: Context): Boolean = try {
-    FirebaseApp.getApps(context).isNotEmpty()
+private fun ensureFirebaseApp(context: Context): Boolean = try {
+    if (FirebaseApp.getApps(context).isNotEmpty()) {
+        true
+    } else {
+        FirebaseApp.initializeApp(context.applicationContext) != null
+    }
 } catch (_: Exception) {
     false
 }
@@ -82,7 +86,7 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (!hasFirebaseApp(context) || credentialManager == null) {
+    if (!ensureFirebaseApp(context) || credentialManager == null) {
         onUnauthenticated()
         return
     }
@@ -132,8 +136,8 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    if (!hasFirebaseApp(context)) {
-        onAuthError("Cloud sign-in is unavailable in this APK build. Tap Continue as Guest to use Bentoki Notes locally.")
+    if (!ensureFirebaseApp(context)) {
+        onAuthError("This APK was built without google-services.json, so Cloud Sign-In is disabled. Install the AI Studio APK or set GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets, or tap Continue as Guest.")
         return
     }
     if (credentialManager == null) {
@@ -145,7 +149,7 @@ fun onGoogleSignInClicked(
         return
     }
     val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Google Sign-In configuration missing in this build")
+        onAuthError("Google Sign-In client ID is missing in this build. Export from AI Studio or configure GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

@@ -154,7 +154,7 @@ private fun MoonshipAppRoot() {
     haptics.enabled = prefs.hapticsEnabled
     UiSoundPlayer.enabled = prefs.hapticsEnabled
 
-    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+    var firebaseReady by remember(context) { mutableStateOf(isFirebaseInitialized(context)) }
 
     var currentUser by remember(firebaseReady) {
         mutableStateOf<FirebaseUser?>(
@@ -231,6 +231,7 @@ private fun MoonshipAppRoot() {
             } else if (currentUser == null && !guestSessionActive) {
                 AuthScreen(
                     onAuthSuccess = {
+                        firebaseReady = isFirebaseInitialized(context)
                         guestSessionActive = false
                         scope.launch { preferences.setGuestMode(false) }
                         currentUser = if (firebaseReady) {
@@ -252,6 +253,7 @@ private fun MoonshipAppRoot() {
                         firebaseReady = firebaseReady,
                         preferences = preferences,
                         onAuthUpgraded = {
+                            firebaseReady = isFirebaseInitialized(context)
                             guestSessionActive = false
                             scope.launch { preferences.setGuestMode(false) }
                             currentUser = if (firebaseReady) {

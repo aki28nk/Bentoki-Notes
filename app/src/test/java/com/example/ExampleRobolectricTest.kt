@@ -33,6 +33,18 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `google services client id resolves cleanly when bundled`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val clientResId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    val appIdResId = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+    if (appIdResId != 0) {
+      assertTrue("default_web_client_id should exist alongside google_app_id", clientResId != 0)
+      assertTrue("default_web_client_id should be non-blank", context.getString(clientResId).isNotBlank())
+      assertTrue("FirebaseApp should initialize cleanly when google-services.json is bundled", configureAppCheck(context, null))
+    }
+  }
+
+  @Test
   fun `MainActivity creates without crashing`() {
     val controller = Robolectric.buildActivity(MainActivity::class.java).create()
     val activity = controller.get()

@@ -42,13 +42,13 @@ object AppUpdateChecker {
     val BUILT_IN_WHATS_NEW: List<WhatsNewEntry> = listOf(
         WhatsNewEntry(
             version = "v${BuildConfig.VERSION_NAME}",
-            title = "Bentoki Notes Slim, Fast & Sound-Reactive",
+            title = "Bentoki Notes Cloud Sign-In & Hardened Build",
             highlights = listOf(
-                "Always opens to the Google Sign-In & Guest connection screen when unauthenticated",
-                "Major APK size optimization with R8 shrinking and compressed visual assets",
-                "Interactive ASCII cat mood pill now plays Meow, Grrrr, and Big Eye sounds on tap",
-                "Updated Dashboard header to Bentoki Notes and typing focus inside notes",
-                "In-app updates check and notify directly through Settings"
+                "Hardened Google Sign-In & Firebase initialization with R8 / resource-shrinker keep rules",
+                "Seamless Guest-to-Cloud upgrade across Auth, Profile, and Social screens",
+                "Clear GitHub CI & build diagnostics for Cloud Sign-In configuration",
+                "Interactive ASCII cat mood pill plays Meow, Grrrr, and Big Eye sounds on tap",
+                "Slim ~4.4 MB APK with compressed visuals and smooth 120Hz animations"
             )
         ),
         WhatsNewEntry(

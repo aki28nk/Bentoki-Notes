@@ -168,6 +168,7 @@ jobs:
           fi
 
       - name: Check Firebase config
+        id: firebase
         shell: bash
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -184,9 +185,14 @@ jobs:
             fi
           fi
           if [ -f app/google-services.json ]; then
-            echo "Found valid app/google-services.json"
+            echo "Found valid app/google-services.json (Cloud Sign-In & Firestore enabled)"
+            echo "has_firebase=true" >> "$GITHUB_OUTPUT"
+            echo '### Cloud Sign-In: Enabled (`app/google-services.json` present)' >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::app/google-services.json is missing. The APK will launch safely in local Guest Mode; cloud sync & Google Sign-In require app/google-services.json or the GOOGLE_SERVICES_JSON_BASE64 secret."
+            echo "::warning::app/google-services.json is missing. Add repository secret GOOGLE_SERVICES_JSON_BASE64 (base64 of app/google-services.json) to enable Google Cloud Sign-In in GitHub-built APKs."
+            echo "has_firebase=false" >> "$GITHUB_OUTPUT"
+            echo '### Cloud Sign-In: Disabled (Guest Mode Only)' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Add `GOOGLE_SERVICES_JSON_BASE64` in **Settings -> Secrets and variables -> Actions** so GitHub Releases include Google Sign-In & Firestore Sync.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build & verify APK
