@@ -23,11 +23,19 @@ import java.util.UUID
 
 const val PRIMARY_OWNER_EMAIL = "spectralfoodsaversidp@gmail.com"
 private const val ADMIN_CODE_DOMAIN = "bentoki_admin_v1:"
+private const val SUPER_SHARE_DOMAIN = "bentoki_supershare_v1:"
 
 fun hashAdminSecretCode(rawCode: String): String {
     val normalized = rawCode.trim()
     val digest = MessageDigest.getInstance("SHA-256")
         .digest("$ADMIN_CODE_DOMAIN$normalized".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
+fun hashSuperShareCode(rawCode: String): String {
+    val normalized = rawCode.trim()
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$SUPER_SHARE_DOMAIN$normalized".toByteArray(Charsets.UTF_8))
     return digest.joinToString("") { "%02x".format(it) }
 }
 
@@ -254,7 +262,18 @@ class MoonshipRepository(
 
     suspend fun searchUsersByNickname(rawQuery: String): Result<List<UsernameEntry>> = try {
         val uid = requireUserId()
-        val prefix = sanitizeId(rawQuery.removePrefix("@").trim())
+        val rawClean = rawQuery.removePrefix("@").trim()
+        if (rawClean.isBlank()) {
+            // Auto-suggest recent/available handles when user types "@" or focuses search
+            val snap = db.collection("usernames")
+                .limit(12)
+                .get()
+                .await()
+            val list = snap.toObjects(UsernameEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.userId.isNotBlank() && it.userId != uid }
+            return Result.success(list)
+        }
+        val prefix = sanitizeId(rawClean)
         if (prefix.isBlank()) return Result.success(emptyList())
 
         val results = linkedMapOf<String, UsernameEntry>()
@@ -541,9 +560,12 @@ class MoonshipRepository(
         val uid = requireUserId()
         require(note.id.isNotBlank()) { "Note ID required" }
         val isOwner = note.ownerId == uid
+        val allowedPaperStyles = setOf(
+            "default", "a4_unruled", "a4_ruled", "dotted_32", "dotted_64", "graph_big", "graph_small"
+        )
         val payload = mutableMapOf<String, Any>(
             "title" to note.title.take(200),
-            "paperStyle" to if (note.paperStyle in setOf("default", "a4_unruled", "a4_ruled")) note.paperStyle else "default",
+            "paperStyle" to if (note.paperStyle in allowedPaperStyles) note.paperStyle else "default",
             "colorTheme" to note.colorTheme.take(16),
             "slidePagesEnabled" to note.slidePagesEnabled,
             "pageCount" to note.pageCount.coerceIn(1, 50),
@@ -553,6 +575,9 @@ class MoonshipRepository(
             "shapes" to note.shapes.take(120).map { it.toFirestoreMap() },
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        if (note.customCoverHeightDp > 0.0) {
+            payload["customCoverHeightDp"] = note.customCoverHeightDp.coerceIn(120.0, 520.0)
+        }
         note.emojiBadge?.let { payload["emojiBadge"] = it.take(16) }
         note.coverImageRef?.let { payload["coverImageRef"] = it.take(1024) }
         note.aiSummary?.let { payload["aiSummary"] = it.take(2000) }
@@ -626,10 +651,30 @@ class MoonshipRepository(
         Result.failure(e)
     }
 
+    // Do NOT mutate updatedAt on favorite toggle so liked notes stay in their original position
     suspend fun toggleFavorite(note: NoteDocument): Result<Unit> = updateOwnerFlags(
         note.id,
-        mapOf("favorite" to !note.favorite, "updatedAt" to FieldValue.serverTimestamp())
+        mapOf("favorite" to !note.favorite)
     )
+
+    suspend fun moveNotesToCategory(noteIds: List<String>, targetCategoryId: String?): Result<Unit> = try {
+        requireUserId()
+        val batch = db.batch()
+        noteIds.distinct().filter { it.isNotBlank() }.take(50).forEach { id ->
+            val ref = db.collection("notes").document(id)
+            val updates = mutableMapOf<String, Any>(
+                "categoryId" to (targetCategoryId?.take(128) ?: FieldValue.delete())
+            )
+            batch.update(ref, updates)
+        }
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "notes/batch_category")
+        Result.failure(e)
+    }
 
     suspend fun toggleImportant(note: NoteDocument): Result<Unit> = updateOwnerFlags(
         note.id,
@@ -792,6 +837,25 @@ class MoonshipRepository(
         Result.failure(e)
     }
 
+    suspend fun leaveSharedNote(note: NoteDocument): Result<Unit> = try {
+        val uid = requireUserId()
+        check(note.ownerId != uid) { "Owners cannot leave their own note. Delete or remove members instead." }
+        db.collection("notes").document(note.id).update(
+            mapOf(
+                "memberUids" to note.memberUids.filter { it != uid },
+                "editorUids" to note.editorUids.filter { it != uid },
+                "viewerUids" to note.viewerUids.filter { it != uid },
+                "collaboratorProfiles" to note.collaboratorProfiles.filter { it.uid != uid }.map { it.toFirestoreMap() }
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "notes/${note.id}")
+        Result.failure(e)
+    }
+
     suspend fun createShareLink(note: NoteDocument, role: String): Result<String> = try {
         val uid = requireUserId()
         check(note.ownerId == uid) { "Only owner can generate share links" }
@@ -810,6 +874,59 @@ class MoonshipRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "share_links")
+        Result.failure(e)
+    }
+
+    // --- Super Share (up to 10-char code with letters, numbers & symbols, hashed as doc ID) ---
+
+    suspend fun publishSuperShare(
+        rawCode: String,
+        kind: String, // "note" or "folder"
+        title: String,
+        payloadJson: String,
+        senderName: String
+    ): Result<String> = try {
+        val uid = requireUserId()
+        val cleanCode = rawCode.trim()
+        require(cleanCode.length in 3..10) { "Share code must be 3 to 10 characters." }
+        require(payloadJson.length <= 250_000) { "Item is too large for a single Super Share transfer." }
+        val docId = hashSuperShareCode(cleanCode)
+        db.collection("super_shares").document(docId).set(
+            mapOf(
+                "senderId" to uid,
+                "senderName" to senderName.trim().take(60).ifBlank { "Bentoki User" },
+                "kind" to if (kind == "folder") "folder" else "note",
+                "title" to title.trim().take(120).ifBlank { "Shared Item" },
+                "payloadJson" to payloadJson,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(cleanCode)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "super_shares")
+        Result.failure(e)
+    }
+
+    suspend fun claimSuperShare(rawCode: String): Result<Triple<String, String, String>> = try {
+        requireUserId()
+        val cleanCode = rawCode.trim()
+        require(cleanCode.length in 3..10) { "Enter a valid 3 to 10 character Super Share code." }
+        val docId = hashSuperShareCode(cleanCode)
+        val snap = db.collection("super_shares").document(docId).get().await()
+        if (!snap.exists()) {
+            return Result.failure(IllegalStateException("No active Super Share found for that code."))
+        }
+        val kind = snap.getString("kind") ?: "note"
+        val sender = snap.getString("senderName") ?: "Bentoki User"
+        val payload = snap.getString("payloadJson") ?: ""
+        require(payload.isNotBlank()) { "Super Share payload is empty." }
+        Result.success(Triple(kind, sender, payload))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "super_shares")
         Result.failure(e)
     }
 
@@ -860,6 +977,19 @@ class MoonshipRepository(
                 if (fsErr == null && error is CancellationException) throw error
                 emit(null)
             }
+
+    suspend fun fetchWhatsNewOnce(): Result<WhatsNewAnnouncement?> = try {
+        requireUserId()
+        val snap = db.collection("app_config").document("whats_new").get().await()
+        val ann = if (snap.exists()) {
+            snap.toObject(WhatsNewAnnouncement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else null
+        Result.success(ann)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 
     suspend fun getAdminConfigHint(): Result<AdminConfig?> = try {
         requireUserId()

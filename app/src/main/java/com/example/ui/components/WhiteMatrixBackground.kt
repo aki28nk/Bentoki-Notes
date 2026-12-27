@@ -85,18 +85,22 @@ fun WhiteMatrixBackground(
         }
     }
 
+    val matrixPaint = remember {
+        android.graphics.Paint().apply {
+            isAntiAlias = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
         val colW = size.width / columnCount
         val fontSize = (colW * 0.82f).coerceIn(20f, 38f)
         val stepY = fontSize * 1.26f
         val tSec = elapsedMs / 1000f
 
-        val paint = android.graphics.Paint().apply {
-            isAntiAlias = true
-            textSize = fontSize
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            textAlign = android.graphics.Paint.Align.CENTER
-        }
+        matrixPaint.textSize = fontSize
+        val paint = matrixPaint
 
         for (c in 0 until columnCount) {
             val col = columns[c]

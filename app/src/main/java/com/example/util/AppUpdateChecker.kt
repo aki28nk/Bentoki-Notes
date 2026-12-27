@@ -17,7 +17,8 @@ data class AppUpdateInfo(
     val publishedAt: String = "",
     val apkAssetName: String = "",
     val apkAssetSizeBytes: Long = 0L,
-    val checkedAtMs: Long = System.currentTimeMillis()
+    val checkedAtMs: Long = System.currentTimeMillis(),
+    val source: String = "settings"
 ) {
     fun formattedApkSize(): String? {
         if (apkAssetSizeBytes <= 0L) return null
@@ -41,27 +42,56 @@ object AppUpdateChecker {
     val BUILT_IN_WHATS_NEW: List<WhatsNewEntry> = listOf(
         WhatsNewEntry(
             version = "v${BuildConfig.VERSION_NAME}",
-            title = "Latest Bentoki Notes Release",
+            title = "Bentoki Notes Update & Typing Fix",
+            highlights = listOf(
+                "Updated Dashboard header to Bentoki Notes and quick-create label to Notes",
+                "Fixed typing & keyboard focus inside newly created and existing notes",
+                "In-app updates now check and notify directly through Settings (no GitHub redirect)",
+                "Simple box-free draggable stickers with opacity, move, and delete controls",
+                "Smoother rendering across Dashboard, Editor, Social, and Settings"
+            )
+        ),
+        WhatsNewEntry(
+            version = "v1.0",
+            title = "Core Workspace & Collaboration",
             highlights = listOf(
                 "Separate Social page with one-tap sharing of personal notes",
                 "AI Translator for notes, selected text & voice notes (80+ languages)",
                 "Voice Studio: all world languages + real voice note playback",
                 "A4 Ruled & Unruled paper sheets with true Eraser Intensity & Redo",
-                "Focus blur on text selection, inline task renaming & live cross-device sync",
-                "Admin Center with secret code sharing, What's New & auto update check"
-            )
-        ),
-        WhatsNewEntry(
-            version = "v1.0-polish",
-            title = "Design & Brand Refresh",
-            highlights = listOf(
-                "Minimalist Bentoki 'b' launcher icon & launch screen",
-                "White default frosted glass with Grey/White/Black color options",
-                "Crop & Rotate photo editor, font selector & auto-hiding text size slider",
-                "Pinned Back button inside Settings & smoother Thanos trash animation"
+                "Phone-style Settings hub with Developer Options & embedded Admin Center"
             )
         )
     )
+
+    fun fromWhatsNewAnnouncement(announcement: com.example.data.WhatsNewAnnouncement?): AppUpdateInfo {
+        if (announcement == null || announcement.version.isBlank()) {
+            return AppUpdateInfo(
+                currentVersion = BuildConfig.VERSION_NAME,
+                latestVersion = BuildConfig.VERSION_NAME,
+                releaseNotes = "You are on the latest Bentoki Notes version. Updates pushed from Admin Center appear right here in Settings.",
+                downloadPageUrl = "",
+                hasUpdate = false,
+                releaseTitle = "Up to Date",
+                source = "settings"
+            )
+        }
+        val cleanVer = announcement.version.trim().removePrefix("v").removePrefix("V").trim()
+        val newer = isVersionNewer(cleanVer, BuildConfig.VERSION_NAME)
+        val dateStr = announcement.updatedAt?.toDate()?.let {
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(it)
+        }.orEmpty()
+        return AppUpdateInfo(
+            currentVersion = BuildConfig.VERSION_NAME,
+            latestVersion = cleanVer.ifBlank { BuildConfig.VERSION_NAME },
+            releaseNotes = announcement.message.trim().ifBlank { "A new Bentoki Notes update is ready in Settings." },
+            downloadPageUrl = "",
+            hasUpdate = newer,
+            releaseTitle = announcement.title.trim().ifBlank { "Bentoki Notes Update" },
+            publishedAt = dateStr,
+            source = "settings"
+        )
+    }
 
     suspend fun checkLatestRelease(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
         val primary = fetchReleaseJson(RELEASES_API_URL)

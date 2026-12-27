@@ -51,8 +51,8 @@ class VoiceAudioRecorder(private val context: Context) {
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioEncodingBitRate(96_000)
-            r.setAudioSamplingRate(44_100)
+            r.setAudioEncodingBitRate(32_000)
+            r.setAudioSamplingRate(22_050)
             r.setOutputFile(file.absolutePath)
             r.prepare()
             r.start()
@@ -114,8 +114,39 @@ class VoiceNotePlayer(
         else mainHandler.post { onFinished() }
     }
 
-    fun hasRealAudio(audioPath: String): Boolean =
-        audioPath.isNotBlank() && File(audioPath).let { it.exists() && it.length() > 256L }
+    companion object {
+        fun encodeSharedAudioDataUrl(audioPath: String, maxBytes: Int = 180_000): String? = try {
+            if (audioPath.startsWith("data:audio/")) return audioPath.takeIf { it.length <= maxBytes * 4 / 3 + 64 }
+            val file = File(audioPath)
+            if (!file.exists() || file.length() <= 256L || file.length() > maxBytes) null
+            else {
+                val b64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                "data:audio/mp4;base64,$b64"
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolvePlayableFile(audioPath: String): String? {
+        if (audioPath.startsWith("data:audio/")) {
+            return try {
+                val comma = audioPath.indexOf(',')
+                if (comma < 0) return null
+                val bytes = android.util.Base64.decode(audioPath.substring(comma + 1), android.util.Base64.DEFAULT)
+                val cacheFile = File(context.cacheDir, "shared_voice_${audioPath.hashCode()}.m4a")
+                if (!cacheFile.exists() || cacheFile.length().toInt() != bytes.size) {
+                    cacheFile.writeBytes(bytes)
+                }
+                cacheFile.absolutePath
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return audioPath.takeIf { it.isNotBlank() && File(it).let { f -> f.exists() && f.length() > 256L } }
+    }
+
+    fun hasRealAudio(audioPath: String): Boolean = resolvePlayableFile(audioPath) != null
 
     fun durationMs(audioPath: String): Int =
         if (mediaPlayer != null && !usingTts) {
@@ -149,11 +180,12 @@ class VoiceNotePlayer(
         speed: Float = 1.0f
     ): Boolean {
         stop()
-        if (hasRealAudio(audioPath)) {
+        val resolved = resolvePlayableFile(audioPath)
+        if (resolved != null) {
             return try {
                 usingTts = false
                 val mp = MediaPlayer().apply {
-                    setDataSource(audioPath)
+                    setDataSource(resolved)
                     prepare()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speed != 1.0f) {
                         playbackParams = PlaybackParams().setSpeed(speed.coerceIn(0.5f, 2.5f))

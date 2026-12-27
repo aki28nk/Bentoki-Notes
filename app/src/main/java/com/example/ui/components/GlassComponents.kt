@@ -137,23 +137,26 @@ fun FrostedGlassContainer(
         return
     }
 
-    val effectiveAlpha = (1f - glass.transparency * 0.62f).coerceIn(0.22f, 0.92f)
-    val rimAlpha = (resolvedBorder.alpha * (0.4f + glass.borderGlow * 0.85f)).coerceIn(0.08f, 0.68f)
-    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && glass.blurDp > 0.5f) {
-        Modifier.blur((glass.blurDp * 0.35f).dp)
-    } else {
-        Modifier
+    val effectiveAlpha = (1f - glass.transparency * 0.56f).coerceIn(0.28f, 0.94f)
+    val rimAlpha = (resolvedBorder.alpha * (0.42f + glass.borderGlow * 0.85f)).coerceIn(0.10f, 0.70f)
+    // Lightweight frosted glass gradient replaces costly per-widget RenderEffect blur passes
+    val frostedBrush = remember(resolvedTint, effectiveAlpha) {
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = (0.09f + glass.borderGlow * 0.08f).coerceAtMost(0.20f)),
+                resolvedTint.copy(alpha = effectiveAlpha),
+                resolvedTint.copy(alpha = (effectiveAlpha + 0.08f).coerceAtMost(0.95f))
+            )
+        )
     }
 
     Box(
         modifier = modifier.clip(shape)
     ) {
-        // Simple uniform frosted glass backing layer
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .then(blurModifier)
-                .background(resolvedTint.copy(alpha = effectiveAlpha))
+                .background(frostedBrush)
         )
         Box(
             modifier = Modifier.border(

@@ -565,7 +565,7 @@ fun SettingsSheet(
                             Column {
                                 Text("Auto-check Updates", color = Color.White, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    text = "Check for new GitHub releases on launch",
+                                    text = "Check for in-app updates pushed in Settings",
                                     color = Color(0xFF9C9CA8),
                                     style = MaterialTheme.typography.labelSmall
                                 )
@@ -593,9 +593,9 @@ fun SettingsSheet(
                                 style = MaterialTheme.typography.labelLarge
                             )
                             val statusLabel = when {
-                                isCheckingUpdate -> "Checking GitHub releases…"
-                                updateInfo?.hasUpdate == true -> "Update available: ${updateInfo.latestVersion}"
-                                updateInfo != null -> "Up to date (${updateInfo.latestVersion})"
+                                isCheckingUpdate -> "Checking Bentoki Notes updates…"
+                                updateInfo?.hasUpdate == true -> "Update ready: v${updateInfo.latestVersion}"
+                                updateInfo != null -> "Up to date (v${updateInfo.latestVersion})"
                                 !updateError.isNullOrBlank() -> updateError
                                 else -> "Tap Check to look for updates"
                             }
@@ -638,35 +638,18 @@ fun SettingsSheet(
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            haptics.tap()
-                                            onOpenUpdateDialog()
-                                        },
-                                        shape = CircleShape,
-                                        colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
-                                        modifier = Modifier.height(48.dp).testTag("settings_view_update_button")
-                                    ) {
-                                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Update Now")
-                                    }
-                                    IosPillButton(
-                                        text = "Release",
-                                        onClick = {
-                                            haptics.tap()
-                                            runCatching {
-                                                val uri = Uri.parse(updateInfo.downloadPageUrl)
-                                                if (uri.scheme == "https") {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                                }
-                                            }
-                                        },
-                                        containerColor = Color(0xFF2D2D36),
-                                        contentColor = WarmCream,
-                                        testTag = "settings_open_release_button"
-                                    )
+                                Button(
+                                    onClick = {
+                                        haptics.tap()
+                                        onOpenUpdateDialog()
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = SolarYellow, contentColor = Color(0xFF141416)),
+                                    modifier = Modifier.height(48.dp).testTag("settings_view_update_button")
+                                ) {
+                                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("View Update")
                                 }
                             }
                         }

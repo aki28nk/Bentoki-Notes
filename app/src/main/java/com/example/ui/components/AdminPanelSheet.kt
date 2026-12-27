@@ -307,7 +307,7 @@ fun AdminPanelSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Rounded.Campaign, contentDescription = null, tint = SageGreen, modifier = Modifier.size(18.dp))
-                        Text("Broadcast What's New", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Text("Push Update & What's New", style = MaterialTheme.typography.titleMedium, color = Color.White)
                     }
                     OutlinedTextField(
                         value = annVersion,
@@ -348,7 +348,7 @@ fun AdminPanelSheet(
                         colors = ButtonDefaults.buttonColors(containerColor = SageGreen, contentColor = Color(0xFF141416)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Publish to Settings → What's New", fontWeight = FontWeight.SemiBold)
+                        Text("Push Update to Phones (Settings)", fontWeight = FontWeight.SemiBold)
                     }
                     val aFeedback = annFeedback
                     if (aFeedback != null) {

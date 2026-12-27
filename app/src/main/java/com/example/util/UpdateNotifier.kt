@@ -16,7 +16,7 @@ import com.example.R
 
 /**
  * Play-Policy-compliant local update push notifier:
- * posts a standard Android notification when a newer GitHub release is detected.
+ * posts a standard Android notification when a newer in-app update is pushed through Settings.
  * Tapping the notification opens Bentoki Notes directly to the in-app update dialog.
  */
 object UpdateNotifier {

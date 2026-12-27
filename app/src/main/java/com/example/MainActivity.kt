@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import com.example.ui.components.LocalGlassConfig
 import com.example.ui.components.MatrixIntroScreen
 import com.example.ui.components.NotesAiChatSheet
 import com.example.ui.components.SocialShareSheet
+import com.example.ui.components.SuperShareSheet
 import com.example.ui.components.TranslatorSheet
 import com.example.ui.components.VoiceRecorderSheet
 import com.example.ui.screens.AuthScreen
@@ -132,6 +134,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        configureAppCheck(this, intent)
     }
 }
 
@@ -287,7 +290,8 @@ private fun AuthenticatedMoonshipApp(
                     preferences = preferences,
                     aiRepository = AiRepository(),
                     currentUserId = currentUserId,
-                    isGuest = isGuest || repo == null
+                    isGuest = isGuest || repo == null,
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -327,19 +331,20 @@ private fun AuthenticatedMoonshipApp(
     val activeChatThreadId by viewModel.activeChatThreadId.collectAsStateWithLifecycle()
     val guestNumericId by viewModel.guestNumericId.collectAsStateWithLifecycle()
 
-    var activeNoteId by remember { mutableStateOf<String?>(null) }
-    var shareTargetNoteId by remember { mutableStateOf<String?>(null) }
-    var showVoiceSheet by remember { mutableStateOf(false) }
-    var showCategorySheet by remember { mutableStateOf(false) }
-    var showSocialScreen by remember { mutableStateOf(false) }
-    var showProfileScreen by remember { mutableStateOf(false) }
-    var showSettingsScreen by remember { mutableStateOf(false) }
-    var showTrashScreen by remember { mutableStateOf(false) }
-    var showShareSheet by remember { mutableStateOf(false) }
-    var showExportSheet by remember { mutableStateOf(false) }
-    var showAdminPanel by remember { mutableStateOf(false) }
-    var showTranslatorSheet by remember { mutableStateOf(false) }
-    var showNotesAiChat by remember { mutableStateOf(false) }
+    var activeNoteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var shareTargetNoteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showVoiceSheet by rememberSaveable { mutableStateOf(false) }
+    var showCategorySheet by rememberSaveable { mutableStateOf(false) }
+    var showSocialScreen by rememberSaveable { mutableStateOf(false) }
+    var showProfileScreen by rememberSaveable { mutableStateOf(false) }
+    var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
+    var showTrashScreen by rememberSaveable { mutableStateOf(false) }
+    var showShareSheet by rememberSaveable { mutableStateOf(false) }
+    var showSuperShareSheet by rememberSaveable { mutableStateOf(false) }
+    var showExportSheet by rememberSaveable { mutableStateOf(false) }
+    var showAdminPanel by rememberSaveable { mutableStateOf(false) }
+    var showTranslatorSheet by rememberSaveable { mutableStateOf(false) }
+    var showNotesAiChat by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
     var notifiedUpdateVersion by remember { mutableStateOf<String?>(null) }
@@ -351,10 +356,10 @@ private fun AuthenticatedMoonshipApp(
 
     val availableUpdate = updateInfo?.takeIf { it.hasUpdate && it.latestVersion != prefs.skippedUpdateVersion }
 
-    // Re-check for GitHub updates on cold start when enabled
-    LaunchedEffect(prefs.autoCheckUpdates) {
-        if (prefs.autoCheckUpdates && updateInfo == null) {
-            viewModel.checkForUpdates(silent = true)
+    // Check for in-app updates pushed through Settings / Admin Center
+    LaunchedEffect(prefs.autoCheckUpdates, whatsNew?.version, whatsNew?.message) {
+        if (prefs.autoCheckUpdates) {
+            viewModel.checkForUpdates(silent = true, pushedUpdate = whatsNew)
         }
     }
 
@@ -459,8 +464,12 @@ private fun AuthenticatedMoonshipApp(
                     activeNoteId = null
                     viewModel.softDeleteWithUndo(target)
                 },
-                useBuiltinKeyboard = prefs.useBuiltinKeyboard,
-                onToggleBuiltinKeyboard = viewModel::setUseBuiltinKeyboard
+                currentUserId = currentUserId,
+                onLeaveGroup = {
+                    viewModel.leaveSharedNote(slotNote) {
+                        activeNoteId = null
+                    }
+                }
             )
         } else if (targetKey == "social") {
             SocialScreen(
@@ -510,7 +519,8 @@ private fun AuthenticatedMoonshipApp(
                 onBack = { showSocialScreen = false },
                 guestNumericId = guestNumericId,
                 onExportGuestShareCode = viewModel::exportGuestShareCode,
-                onImportGuestShareCode = viewModel::importGuestShareCode
+                onImportGuestShareCode = viewModel::importGuestShareCode,
+                onOpenSuperShare = { showSuperShareSheet = true }
             )
         } else if (targetKey == "profile") {
             ProfileScreen(
@@ -573,8 +583,19 @@ private fun AuthenticatedMoonshipApp(
                 onGlassColorModeChange = viewModel::setGlassColorMode,
                 onResetGlassSettings = viewModel::resetGlassSettings,
                 onBack = { showSettingsScreen = false },
-                onToggleBuiltinKeyboard = viewModel::setUseBuiltinKeyboard,
-                guestNumericId = guestNumericId
+                guestNumericId = guestNumericId,
+                profile = profile,
+                onOpenProfile = {
+                    showSettingsScreen = false
+                    showProfileScreen = true
+                },
+                onSaveCustomFontStrokes = viewModel::setCustomFontStrokesJson,
+                onSetDeveloperModeEnabled = viewModel::setDeveloperModeEnabled,
+                onResetWelcomeIntro = {
+                    scope.launch {
+                        preferences.setIntroSeen(false)
+                    }
+                }
             )
         } else if (targetKey == "trash") {
             TrashScreen(
@@ -611,6 +632,7 @@ private fun AuthenticatedMoonshipApp(
                         noteType = noteType,
                         colorTheme = colorHex,
                         emojiBadge = if (noteType == "collection") "📁" else null,
+                        blocks = if (noteType == "text") listOf(NoteBlock(type = "paragraph", pageIndex = 0)) else emptyList(),
                         checklistItems = items
                     ) { newId ->
                         if (noteType != "collection") activeNoteId = newId
@@ -689,7 +711,16 @@ private fun AuthenticatedMoonshipApp(
                 onShareExistingNote = { note ->
                     shareTargetNoteId = note.id
                     showShareSheet = true
-                }
+                },
+                onSetSortOrder = viewModel::setNoteSortOrder,
+                onSaveCoverHeight = { noteId, hDp ->
+                    viewModel.saveCoverHeight(noteId, hDp.toFloat(), prefs.coverHeightsJson)
+                },
+                onSaveManualOrder = viewModel::saveManualNoteOrder,
+                onMoveNotesToCategory = { ids, slug ->
+                    viewModel.moveNotesToCategory(ids.toList(), if (slug == "all") null else slug)
+                },
+                onOpenSuperShare = { showSuperShareSheet = true }
             )
         }
         }
@@ -916,11 +947,41 @@ private fun AuthenticatedMoonshipApp(
             onInviteUser = { entry, role -> viewModel.inviteCollaborator(shareTargetNote, entry, role) },
             onRemoveCollaborator = { targetUid -> viewModel.removeCollaborator(shareTargetNote, targetUid) },
             onGenerateShareLink = { role, onToken -> viewModel.generateShareLink(shareTargetNote, role, onToken) },
+            onLeaveGroup = {
+                viewModel.leaveSharedNote(shareTargetNote) {
+                    showShareSheet = false
+                    shareTargetNoteId = null
+                    activeNoteId = null
+                }
+            },
             onDismiss = {
                 viewModel.clearCollaboratorSearch()
                 showShareSheet = false
                 shareTargetNoteId = null
             }
+        )
+    }
+
+    if (showSuperShareSheet) {
+        val activeNonTrashed = allNotes.filter { !it.isTrashed() }
+        SuperShareSheet(
+            notes = activeNonTrashed.filter { it.noteType != "collection" },
+            folders = activeNonTrashed.filter { it.noteType == "collection" },
+            isSignedIn = !isGuest,
+            onSendSuperShare = { code, kind, title, noteIds, onResult ->
+                viewModel.sendSuperShare(
+                    code = code,
+                    kind = kind,
+                    title = title,
+                    noteIds = noteIds,
+                    allNotes = activeNonTrashed,
+                    onResult = onResult
+                )
+            },
+            onReceiveSuperShare = { code, onResult ->
+                viewModel.receiveSuperShare(code = code, onResult = onResult)
+            },
+            onDismiss = { showSuperShareSheet = false }
         )
     }
 
@@ -930,6 +991,11 @@ private fun AuthenticatedMoonshipApp(
     if (showUpdateDialog && pendingUpdate?.hasUpdate == true) {
         InAppUpdateDialog(
             updateInfo = pendingUpdate,
+            onOpenSettings = {
+                dismissedUpdateVersion = pendingUpdate.latestVersion
+                showUpdateDialog = false
+                showSettingsScreen = true
+            },
             onSkipVersion = { ver ->
                 dismissedUpdateVersion = ver
                 viewModel.skipUpdateVersion(ver)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -50,15 +52,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -222,17 +229,27 @@ fun BentoNoteCard(
     isSelected: Boolean = false,
     onToggleSelect: () -> Unit = {},
     onEnterSelection: () -> Unit = {},
+    customCoverHeightDp: Int? = null,
+    onCoverHeightChange: ((Int) -> Unit)? = null,
+    isDragging: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
+    val density = LocalDensity.current
     val bg = parseHexColor(note.colorTheme)
     val ink = bg.contrastingInk()
     val muted = bg.contrastingMutedInk()
     val isCoral = note.colorTheme.equals("#E67550", ignoreCase = true)
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
+    val baseHeightDp = remember(customCoverHeightDp, note.customCoverHeightDp) {
+        val candidate = customCoverHeightDp ?: note.customCoverHeightDp.roundToInt()
+        if (candidate >= 132) candidate.coerceIn(132, 420).toFloat() else 196f
+    }
+    var dragHeightDp by remember(note.id, baseHeightDp) { mutableFloatStateOf(baseHeightDp) }
     val cardScale by animateFloatAsState(
         targetValue = when {
+            isDragging -> 1.04f
             pressed -> 0.96f
             isSelected -> 0.96f
             else -> 1f
@@ -244,11 +261,12 @@ fun BentoNoteCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .height(dragHeightDp.coerceIn(132f, 420f).dp)
             .graphicsLayer {
                 scaleX = cardScale
                 scaleY = cardScale
+                shadowElevation = if (isDragging) 18f else 0f
             }
-            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
             .testTag("note_card_${note.id}")
             .clip(RoundedCornerShape(28.dp))
             .combinedClickable(
@@ -270,19 +288,71 @@ fun BentoNoteCard(
             ),
         shape = RoundedCornerShape(28.dp),
         color = bg,
-        border = if (isSelected) BorderStroke(2.5.dp, Color(0xFFF8D856)) else null
+        border = when {
+            isSelected -> BorderStroke(2.5.dp, Color(0xFFF8D856))
+            isDragging -> BorderStroke(2.dp, ink.copy(alpha = 0.45f))
+            else -> null
+        }
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Subtle top handle notch matching visual reference
-            Box(
-                modifier = Modifier
-                    .padding(top = 8.dp)
-                    .width(24.dp)
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(ink.copy(alpha = 0.22f))
-                    .align(Alignment.CenterHorizontally)
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Subtle cover paper style matching the note's internal page style
+            if (note.paperStyle != "default" && note.paperStyle != "a4_unruled") {
+                val patternColor = ink.copy(alpha = if (bg.isDarkSurface()) 0.14f else 0.12f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    when (note.paperStyle) {
+                        "a4_ruled" -> {
+                            val step = 22.dp.toPx()
+                            var y = 44.dp.toPx()
+                            while (y < size.height - 14.dp.toPx()) {
+                                drawLine(patternColor, Offset(14.dp.toPx(), y), Offset(size.width - 14.dp.toPx(), y), strokeWidth = 1.dp.toPx())
+                                y += step
+                            }
+                            drawLine(
+                                color = Color(0xFFD96459).copy(alpha = 0.25f),
+                                start = Offset(28.dp.toPx(), 0f),
+                                end = Offset(28.dp.toPx(), size.height),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        }
+                        "dotted_32", "dotted_64" -> {
+                            val step = if (note.paperStyle == "dotted_64") 12.dp.toPx() else 20.dp.toPx()
+                            var y = 16.dp.toPx()
+                            while (y < size.height - 10.dp.toPx()) {
+                                var x = 14.dp.toPx()
+                                while (x < size.width - 10.dp.toPx()) {
+                                    drawCircle(patternColor, radius = 1.3.dp.toPx(), center = Offset(x, y))
+                                    x += step
+                                }
+                                y += step
+                            }
+                        }
+                        "graph_small", "graph_big" -> {
+                            val step = if (note.paperStyle == "graph_small") 12.dp.toPx() else 22.dp.toPx()
+                            var y = step
+                            while (y < size.height) {
+                                drawLine(patternColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.7.dp.toPx())
+                                y += step
+                            }
+                            var x = step
+                            while (x < size.width) {
+                                drawLine(patternColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 0.7.dp.toPx())
+                                x += step
+                            }
+                        }
+                    }
+                }
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Subtle top handle notch matching visual reference
+                Box(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .width(24.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(ink.copy(alpha = 0.22f))
+                        .align(Alignment.CenterHorizontally)
+                )
 
             // Title + Heart row
             Row(
@@ -393,11 +463,14 @@ fun BentoNoteCard(
                     val imgRef = note.coverImageRef ?: note.blocks.firstNotNullOfOrNull { it.imageRefs.firstOrNull() }
                     Spacer(modifier = Modifier.height(8.dp))
                     val drawableRes = ImageStorageHelper.resolveDrawableRes(imgRef)
-                    val localFile = imgRef?.takeIf { !it.startsWith("drawable:") && !it.startsWith("http") }?.let { File(it) }
+                    val dataBitmap = remember(imgRef) {
+                        if (imgRef != null && imgRef.startsWith("data:image/")) ImageStorageHelper.decodeDataUrlBitmap(imgRef) else null
+                    }
+                    val localFile = imgRef?.takeIf { !it.startsWith("drawable:") && !it.startsWith("http") && !it.startsWith("data:") }?.let { File(it) }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 112.dp, max = 148.dp)
+                            .weight(1f)
                             .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                     ) {
                         when {
@@ -406,13 +479,19 @@ fun BentoNoteCard(
                                 contentDescription = note.title,
                                 contentScale = ContentScale.Crop,
                                 alignment = Alignment.TopCenter,
-                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            dataBitmap != null -> Image(
+                                bitmap = dataBitmap.asImageBitmap(),
+                                contentDescription = note.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                             localFile != null && localFile.exists() -> AsyncImage(
                                 model = localFile,
                                 contentDescription = note.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                         Box(
@@ -494,10 +573,11 @@ fun BentoNoteCard(
             }
 
             if (note.checklistItems.isNotEmpty() || !hasImage) {
+                Spacer(modifier = Modifier.weight(1f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 6.dp, bottom = 4.dp),
+                        .padding(end = 6.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -508,6 +588,39 @@ fun BentoNoteCard(
                             haptics.snapDelete()
                             onDeleteSnap()
                         }
+                    )
+                }
+            }
+            }
+
+            // Draggable bottom cover resize handle (only resizes cover when user drags!)
+            if (onCoverHeightChange != null && !isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .width(64.dp)
+                        .height(18.dp)
+                        .pointerInput(note.id) {
+                            detectVerticalDragGestures(
+                                onDragStart = { haptics.tick() },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val deltaDp = with(density) { dragAmount.toDp().value }
+                                    dragHeightDp = (dragHeightDp + deltaDp).coerceIn(132f, 420f)
+                                },
+                                onDragEnd = {
+                                    onCoverHeightChange(dragHeightDp.roundToInt())
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(ink.copy(alpha = 0.28f))
                     )
                 }
             }

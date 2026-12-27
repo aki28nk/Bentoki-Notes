@@ -52,7 +52,8 @@ class MoonshipViewModel(
     private val preferences: MoonshipPreferences,
     private val aiRepository: AiRepository,
     val currentUserId: String,
-    val isGuest: Boolean = false
+    val isGuest: Boolean = false,
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
 
     private val guestProfileFlow = MutableStateFlow<UserProfile?>(if (isGuest) GuestWorkspaceSeed.initialProfile() else null)
@@ -314,7 +315,23 @@ class MoonshipViewModel(
     fun setGlassColorMode(mode: String) = viewModelScope.launch { preferences.setGlassColorMode(mode) }
     fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { preferences.setAutoCheckUpdates(enabled) }
     fun setAppFont(fontKey: String) = viewModelScope.launch { preferences.setAppFont(fontKey) }
-    fun setUseBuiltinKeyboard(enabled: Boolean) = viewModelScope.launch { preferences.setUseBuiltinKeyboard(enabled) }
+    fun setNoteSortOrder(order: String) = viewModelScope.launch { preferences.setNoteSortOrder(order) }
+    fun setDeveloperModeEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setDeveloperModeEnabled(enabled) }
+    fun setCustomFontStrokesJson(json: String) = viewModelScope.launch {
+        preferences.setCustomFontStrokesJson(json)
+        _bannerMessage.value = "Custom font saved!"
+    }
+    fun saveManualNoteOrder(orderedIds: List<String>) = viewModelScope.launch {
+        val arr = org.json.JSONArray()
+        orderedIds.distinct().take(200).forEach { arr.put(it) }
+        preferences.setManualNoteOrderJson(arr.toString())
+        preferences.setNoteSortOrder("manual")
+    }
+    fun saveCoverHeight(noteId: String, heightDp: Float, currentMapJson: String) = viewModelScope.launch {
+        val obj = runCatching { org.json.JSONObject(currentMapJson.ifBlank { "{}" }) }.getOrDefault(org.json.JSONObject())
+        obj.put(noteId, heightDp.coerceIn(120f, 440f).toDouble())
+        preferences.setCoverHeightsJson(obj.toString())
+    }
     fun skipUpdateVersion(version: String) = viewModelScope.launch {
         preferences.setSkippedUpdateVersion(version)
         _bannerMessage.value = "Skipped update v$version"
@@ -346,24 +363,24 @@ class MoonshipViewModel(
             }
     }
 
-    fun checkForUpdates(silent: Boolean = false) = viewModelScope.launch {
+    fun checkForUpdates(silent: Boolean = false, pushedUpdate: WhatsNewAnnouncement? = whatsNewState.value) = viewModelScope.launch {
         if (_isCheckingUpdate.value) return@launch
         _isCheckingUpdate.value = true
         _updateError.value = null
-        AppUpdateChecker.checkLatestRelease()
-            .onSuccess { info ->
-                _updateInfo.value = info
-                if (info.hasUpdate) {
-                    _bannerMessage.value = "Update available: v${info.latestVersion}"
-                } else if (!silent) {
-                    _bannerMessage.value = "You're on the latest version (v${info.currentVersion})"
-                }
-            }
-            .onFailure { err ->
-                if (!silent) {
-                    _updateError.value = err.localizedMessage ?: "Unable to check for updates"
-                }
-            }
+
+        val announcement = if (!isGuest && repository != null && !silent) {
+            repository.fetchWhatsNewOnce().getOrElse { pushedUpdate }
+        } else {
+            pushedUpdate
+        }
+
+        val info = AppUpdateChecker.fromWhatsNewAnnouncement(announcement)
+        _updateInfo.value = info
+        if (info.hasUpdate) {
+            _bannerMessage.value = "Update v${info.latestVersion} ready in Settings"
+        } else if (!silent) {
+            _bannerMessage.value = "You're on the latest version (v${info.currentVersion})"
+        }
         _isCheckingUpdate.value = false
     }
 
@@ -445,7 +462,25 @@ class MoonshipViewModel(
                 _saveStatus.value = if (isAutoDraft) "Draft (local)" else "Saved locally"
                 return@launch
             }
-            repository.saveNoteContent(note)
+            // In shared notes, compact local image/audio paths into Firestore-safe data URLs so collaborators see & hear them!
+            val syncableNote = if (note.isSharedWithOthers()) {
+                val ctx = appContext
+                val syncedBlocks = note.blocks.map { block ->
+                    val newImageRefs = if (ctx != null && block.imageRefs.any { !it.startsWith("data:") && !it.startsWith("drawable:") && !it.startsWith("http") }) {
+                        block.imageRefs.map { ref ->
+                            if (ref.startsWith("data:") || ref.startsWith("drawable:") || ref.startsWith("http")) ref
+                            else com.example.util.ImageStorageHelper.encodeSharedImageDataUrl(ctx, ref) ?: ref
+                        }
+                    } else block.imageRefs
+                    val newAudio = if (block.audioPath.isNotBlank() && !block.audioPath.startsWith("data:") && !block.audioPath.startsWith("http")) {
+                        com.example.util.VoiceNotePlayer.encodeSharedAudioDataUrl(block.audioPath) ?: block.audioPath
+                    } else block.audioPath
+                    block.copy(imageRefs = newImageRefs, audioPath = newAudio)
+                }
+                note.copy(blocks = syncedBlocks)
+            } else note
+
+            repository.saveNoteContent(syncableNote)
                 .onSuccess {
                     _saveStatus.value = if (isAutoDraft) "Draft saved" else "Saved"
                 }
@@ -456,14 +491,30 @@ class MoonshipViewModel(
         }
     }
 
+    // Do NOT mutate updatedAt when liking so the note stays in its exact original position!
     fun toggleFavorite(note: NoteDocument) = viewModelScope.launch {
         if (isGuest || repository == null) {
             guestNotesFlow.update { list ->
-                list.map { if (it.id == note.id) it.copy(favorite = !it.favorite, updatedAt = Timestamp.now()) else it }
+                list.map { if (it.id == note.id) it.copy(favorite = !it.favorite) else it }
             }
             return@launch
         }
         repository.toggleFavorite(note).onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun moveNotesToCategory(noteIds: List<String>, categoryId: String?) = viewModelScope.launch {
+        if (noteIds.isEmpty()) return@launch
+        if (isGuest || repository == null) {
+            val targetIds = noteIds.toSet()
+            guestNotesFlow.update { list ->
+                list.map { if (it.id in targetIds) it.copy(categoryId = categoryId) else it }
+            }
+            _bannerMessage.value = "Moved ${noteIds.size} note(s)"
+            return@launch
+        }
+        repository.moveNotesToCategory(noteIds, categoryId)
+            .onSuccess { _bannerMessage.value = "Moved ${noteIds.size} note(s)" }
+            .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to move notes" }
     }
 
     fun toggleImportant(note: NoteDocument) = viewModelScope.launch {
@@ -724,25 +775,22 @@ class MoonshipViewModel(
 
     fun lookupCollaborator(username: String) = viewModelScope.launch {
         val clean = username.removePrefix("@").trim()
-        if (clean.isBlank()) {
-            clearCollaboratorSearch()
-            return@launch
-        }
         if (isGuest || repository == null) {
             _searchUserStatus.value = "Sign in with Google to search and invite collaborators."
             return@launch
         }
         _isSearchingUsers.value = true
-        _searchUserStatus.value = "Searching '@$clean'…"
+        _searchUserStatus.value = if (clean.isBlank()) "Loading @ suggestions…" else "Searching '@$clean'…"
         _searchUserResult.value = null
         repository.searchUsersByNickname(clean)
             .onSuccess { entries ->
                 _searchUserResults.value = entries
                 _searchUserResult.value = entries.firstOrNull()
-                _searchUserStatus.value = if (entries.isEmpty()) {
-                    "No users found matching '@$clean'"
-                } else {
-                    "Found ${entries.size} ${if (entries.size == 1) "user" else "users"}"
+                _searchUserStatus.value = when {
+                    entries.isEmpty() && clean.isBlank() -> "No other users yet — share your @handle!"
+                    entries.isEmpty() -> "No users found matching '@$clean'"
+                    clean.isBlank() -> "Suggested users (${entries.size})"
+                    else -> "Found ${entries.size} ${if (entries.size == 1) "user" else "users"}"
                 }
             }
             .onFailure {
@@ -830,10 +878,10 @@ class MoonshipViewModel(
             _bannerMessage.value = "Sign in with Google to share notes."
             return@launch
         }
+        val label = if (role == "viewer") "Visitor" else "Editor"
         repository.addCollaborator(note, entry, role, ownerProfile = profileState.value)
             .onSuccess {
-                _bannerMessage.value = "Shared with @${entry.username} as $role"
-                clearCollaboratorSearch()
+                _bannerMessage.value = "Shared with @${entry.username} as $label"
             }
             .onFailure { _bannerMessage.value = it.localizedMessage }
     }
@@ -843,6 +891,117 @@ class MoonshipViewModel(
         repository.removeCollaborator(note, targetUid)
             .onSuccess { _bannerMessage.value = "Collaborator removed" }
             .onFailure { _bannerMessage.value = it.localizedMessage }
+    }
+
+    fun leaveSharedNote(note: NoteDocument, onLeft: () -> Unit = {}) = viewModelScope.launch {
+        if (isGuest || repository == null) return@launch
+        repository.leaveSharedNote(note)
+            .onSuccess {
+                _bannerMessage.value = "Left '${note.title.ifBlank { "shared note" }}'"
+                onLeft()
+            }
+            .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to leave group" }
+    }
+
+    fun sendSuperShare(
+        code: String,
+        kind: String,
+        title: String,
+        noteIds: List<String>,
+        allNotes: List<NoteDocument>,
+        onResult: (Result<String>) -> Unit
+    ) = viewModelScope.launch {
+        val repo = repository
+        if (isGuest || repo == null) {
+            onResult(Result.failure(IllegalStateException("Sign in with Google to use Super Share.")))
+            return@launch
+        }
+        val rootObj = org.json.JSONObject()
+        val itemsArr = org.json.JSONArray()
+        val targets = if (kind == "folder") {
+            val folderId = noteIds.firstOrNull()
+            allNotes.filter { it.id == folderId || it.parentCollectionId == folderId }
+        } else {
+            allNotes.filter { it.id in noteIds }
+        }
+        if (targets.isEmpty()) {
+            onResult(Result.failure(IllegalStateException("Nothing found to share.")))
+            return@launch
+        }
+        val senderLabel = profileState.value?.displayName?.ifBlank { "Bentoki User" } ?: "Bentoki User"
+        targets.take(25).forEach { n ->
+            itemsArr.put(org.json.JSONObject().apply {
+                put("title", n.title)
+                put("type", n.noteType)
+                put("color", n.colorTheme)
+                put("paper", n.paperStyle)
+                put("emoji", n.emojiBadge ?: "")
+                put("code", SharedNoteCodec.encode(n, senderLabel))
+            })
+        }
+        rootObj.put("kind", kind)
+        rootObj.put("title", title)
+        rootObj.put("items", itemsArr)
+        val res = repo.publishSuperShare(code, kind, title, rootObj.toString(), senderLabel)
+        onResult(res)
+    }
+
+    fun receiveSuperShare(
+        code: String,
+        onResult: (Result<String>) -> Unit
+    ) = viewModelScope.launch {
+        val repo = repository
+        if (isGuest || repo == null) {
+            onResult(Result.failure(IllegalStateException("Sign in with Google to receive Super Share items.")))
+            return@launch
+        }
+        repo.claimSuperShare(code)
+            .onSuccess { (kind, sender, payloadJson) ->
+                runCatching {
+                    val obj = org.json.JSONObject(payloadJson)
+                    val itemsArr = obj.optJSONArray("items") ?: org.json.JSONArray()
+                    val importedTitle = obj.optString("title", "Super Share Item")
+                    var count = 0
+                    var folderId: String? = null
+                    if (kind == "folder") {
+                        val fRes = repo.createNote(
+                            title = importedTitle,
+                            noteType = "collection",
+                            colorTheme = "#F5EED8",
+                            categoryId = null,
+                            parentCollectionId = null,
+                            emojiBadge = "📁"
+                        )
+                        folderId = fRes.getOrNull()
+                    }
+                    for (i in 0 until itemsArr.length()) {
+                        val item = itemsArr.optJSONObject(i) ?: continue
+                        val encoded = item.optString("code", "")
+                        val type = item.optString("type", "text")
+                        if (type == "collection") continue
+                        val decoded = SharedNoteCodec.decode(encoded, currentUserId).getOrNull() ?: continue
+                        repo.createNote(
+                            title = decoded.title,
+                            noteType = decoded.noteType,
+                            colorTheme = decoded.colorTheme,
+                            categoryId = null,
+                            parentCollectionId = folderId,
+                            emojiBadge = decoded.emojiBadge,
+                            blocks = decoded.blocks,
+                            checklistItems = decoded.checklistItems,
+                            aiSummary = "Super Shared by $sender"
+                        )
+                        count++
+                    }
+                    val label = if (kind == "folder") "Imported folder '$importedTitle' ($count notes) from $sender!"
+                    else "Imported '$importedTitle' from $sender!"
+                    _bannerMessage.value = label
+                    onResult(Result.success(label))
+                }.onFailure { err ->
+                    onResult(Result.failure(err))
+                }
+            }
+            .onFailure { err -> onResult(Result.failure(err)) }
     }
 
     fun generateShareLink(note: NoteDocument, role: String, onToken: (String) -> Unit) = viewModelScope.launch {
@@ -943,11 +1102,11 @@ class MoonshipViewModel(
         }
     }
 
-    fun analyzeVoiceWithAi(transcript: String) {
+    fun analyzeVoiceWithAi(transcript: String, outputInEnglish: Boolean = false) {
         if (_isAiBusy.value || transcript.isBlank()) return
         viewModelScope.launch {
             _isAiBusy.value = true
-            aiRepository.analyzeVoiceTranscript(transcript)
+            aiRepository.analyzeVoiceTranscript(transcript, outputInEnglish = outputInEnglish)
                 .onSuccess { _aiVoiceAnalysis.value = it }
                 .onFailure { _bannerMessage.value = "Voice AI failed: ${it.localizedMessage}" }
             _isAiBusy.value = false
@@ -1272,11 +1431,18 @@ class MoonshipViewModel(
         }
         repository.publishWhatsNew(version, title, message)
             .onSuccess {
-                _bannerMessage.value = "What's New published"
-                onResult(true, "Published to all users!")
+                val pushed = WhatsNewAnnouncement(
+                    version = version.trim(),
+                    title = title.trim(),
+                    message = message.trim(),
+                    updatedBy = currentUserId
+                )
+                _updateInfo.value = AppUpdateChecker.fromWhatsNewAnnouncement(pushed)
+                _bannerMessage.value = "Update pushed to all phones in Settings!"
+                onResult(true, "Update pushed to Settings & What's New!")
             }
             .onFailure { err ->
-                onResult(false, err.localizedMessage ?: "Failed to publish announcement.")
+                onResult(false, err.localizedMessage ?: "Failed to push update.")
             }
     }
 }

@@ -55,12 +55,15 @@ import android.content.Intent
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,7 +121,8 @@ fun SocialScreen(
     onBack: () -> Unit,
     guestNumericId: String = "G-100001",
     onExportGuestShareCode: (NoteDocument) -> String = { "" },
-    onImportGuestShareCode: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> }
+    onImportGuestShareCode: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
+    onOpenSuperShare: () -> Unit = {}
 ) {
     val haptics = LocalHaptics.current
     val context = LocalContext.current
@@ -157,9 +161,19 @@ fun SocialScreen(
     var selectedPersonalNoteId by remember { mutableStateOf<String?>(null) }
     var guestAuthError by remember { mutableStateOf<String?>(null) }
 
-    val activeNotes = allNotes.filter { !it.isTrashed() && it.noteType != "collection" }
-    val sharedNotes = activeNotes.filter { it.isSharedWithOthers() }
-    val personalNotes = activeNotes.filter { !it.isSharedWithOthers() && it.ownerId == currentUserId }
+    // Auto-populate @ suggestions immediately on open and as the user types
+    LaunchedEffect(searchQuery, isGuest) {
+        if (!isGuest) {
+            delay(if (searchQuery.isBlank()) 120L else 260L)
+            onSearchNicknames(searchQuery.trim().removePrefix("@"))
+        }
+    }
+
+    val activeNotes = remember(allNotes) { allNotes.filter { !it.isTrashed() && it.noteType != "collection" } }
+    val sharedNotes = remember(activeNotes) { activeNotes.filter { it.isSharedWithOthers() } }
+    val personalNotes = remember(activeNotes, currentUserId) {
+        activeNotes.filter { !it.isSharedWithOthers() && it.ownerId == currentUserId }
+    }
 
     val knownCollaborators = remember(sharedNotes, currentUserId) {
         val map = linkedMapOf<String, CollaboratorSummary>()
@@ -251,6 +265,41 @@ fun SocialScreen(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // AirDrop-style Super Share Card (Available to both Guests & Signed-In Users)
+                Surface(
+                    onClick = {
+                        haptics.tap()
+                        onOpenSuperShare()
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF1E1B2B),
+                    border = BorderStroke(1.dp, Color(0xFFA78BFA).copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().testTag("social_super_share_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFA78BFA).copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.NearMe, contentDescription = "Super Share", tint = Color(0xFFC4B5FD))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Super Share", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+                            Text("Send or receive notes & folders using a 10-character code", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB5B5C6))
+                        }
+                        Surface(shape = CircleShape, color = Color(0xFFA78BFA).copy(alpha = 0.22f)) {
+                            Text("Open", color = Color(0xFFE9D5FF), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        }
+                    }
+                }
+
                 if (isGuest) {
                     var importCodeInput by remember { mutableStateOf("") }
                     var guestShareFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -727,13 +776,13 @@ fun SocialScreen(
                                 }
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("editor" to "Can Edit", "viewer" to "Can View").forEach { (rKey, rLabel) ->
+                                    listOf("editor" to "Editor (Can edit)", "viewer" to "Visitor (View only)").forEach { (rKey, rLabel) ->
                                         FilterChip(
                                             selected = selectedRole == rKey,
                                             onClick = { selectedRole = rKey },
                                             label = { Text(rLabel) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = SolarYellow,
+                                                selectedContainerColor = if (rKey == "editor") SolarYellow else SkyBlue,
                                                 selectedLabelColor = Color(0xFF141416)
                                             )
                                         )
@@ -923,6 +972,23 @@ fun SocialScreen(
                                             text = "${note.memberUids.size} members • Live sync",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = muted
+                                        )
+                                    }
+                                    val isNoteOwner = note.ownerId == currentUserId
+                                    val myRole = when {
+                                        isNoteOwner -> "Owner"
+                                        currentUserId in note.editorUids -> "Editor"
+                                        else -> "Visitor"
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (myRole == "Visitor") Color.Black.copy(alpha = 0.14f) else ink.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = myRole,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = ink,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
                                 }

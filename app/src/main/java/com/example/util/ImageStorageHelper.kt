@@ -366,8 +366,62 @@ object ImageStorageHelper {
         return out
     }
 
+    suspend fun encodeSharedImageDataUrl(
+        context: Context,
+        ref: String,
+        maxSide: Int = 560,
+        preferPng: Boolean = false
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            if (ref.startsWith("data:image/")) return@withContext ref.takeIf { it.length <= 160_000 }
+            val bmp = loadBitmap(context, ref, maxSide = maxSide) ?: return@withContext null
+            val baos = java.io.ByteArrayOutputStream()
+            val mime = if (preferPng) {
+                bmp.compress(Bitmap.CompressFormat.PNG, 95, baos)
+                if (baos.size() > 110_000) {
+                    baos.reset()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 76, baos)
+                    "image/jpeg"
+                } else "image/png"
+            } else {
+                bmp.compress(Bitmap.CompressFormat.JPEG, 76, baos)
+                "image/jpeg"
+            }
+            bmp.recycle()
+            val bytes = baos.toByteArray()
+            if (bytes.size > 120_000) {
+                val smaller = loadBitmap(context, ref, maxSide = 380) ?: return@withContext null
+                val baos2 = java.io.ByteArrayOutputStream()
+                smaller.compress(Bitmap.CompressFormat.JPEG, 64, baos2)
+                smaller.recycle()
+                val b2 = baos2.toByteArray()
+                if (b2.size > 120_000) return@withContext null
+                val b64 = android.util.Base64.encodeToString(b2, android.util.Base64.NO_WRAP)
+                return@withContext "data:image/jpeg;base64,$b64"
+            }
+            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            "data:$mime;base64,$b64"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decodeDataUrlBitmap(dataUrl: String): Bitmap? = try {
+        val commaIdx = dataUrl.indexOf(',')
+        if (commaIdx < 0) null
+        else {
+            val bytes = android.util.Base64.decode(dataUrl.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     fun loadBitmap(context: Context, ref: String, maxSide: Int = 1280): Bitmap? {
         return try {
+            if (ref.startsWith("data:image/")) {
+                return decodeDataUrlBitmap(ref)
+            }
             val resId = resolveDrawableRes(ref)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             val path = if (resId != null) {

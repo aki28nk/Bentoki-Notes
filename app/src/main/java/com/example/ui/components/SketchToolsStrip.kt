@@ -83,6 +83,7 @@ val ALL_SKETCH_TOOLS: List<SketchToolSpec> = listOf(
     SketchToolSpec("color_pencil", "Color Pencil", 0xFF0A84FF),
     SketchToolSpec("crayon", "Crayon", 0xFFEF4444),
     SketchToolSpec("fountain", "Fountain", 0xFF334155),
+    SketchToolSpec("magic_pen", "Magic Pen", 0xFFA855F7),
     SketchToolSpec("spray", "Spray", 0xFF34C759),
     SketchToolSpec("stamp_stars", "Stars", 0xFFF59E0B, isStamp = true),
     SketchToolSpec("stamp_hearts", "Hearts", 0xFFFB7185, isStamp = true),
@@ -374,7 +375,7 @@ fun PencilKitFloatingDock(
                         val inkColorForTool = when {
                             tool.id == "eraser" -> Color(0xFFF18D8D)
                             tool.id == "highlighter" -> Color(0xFFFACC15)
-                            tool.id in setOf("color_pencil", "crayon", "pen", "fountain", "fineliner", "marker", "spray") && selected -> brushColor
+                            tool.id in setOf("color_pencil", "crayon", "pen", "fountain", "fineliner", "marker", "spray", "magic_pen") && selected -> brushColor
                             else -> Color(tool.accentHex)
                         }
                         Box(
@@ -588,6 +589,25 @@ fun RealisticVerticalInstrument(
                 }
                 drawPath(lead, Color(0xFF1F2937))
                 drawRect(Color(0xFF1E293B), Offset(w * 0.23f, h * 0.38f), Size(w * 0.54f, h * 0.045f))
+            }
+            "magic_pen" -> {
+                // Glowing Magic Pen wand barrel with purple-gold shimmer tip
+                drawWhiteBarrel(h * 0.40f)
+                val tipGrad = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFDE047), Color(0xFFC084FC), Color(0xFF7E22CE)),
+                    startY = h * 0.06f,
+                    endY = h * 0.42f
+                )
+                val wand = Path().apply {
+                    moveTo(cx, h * 0.06f)
+                    lineTo(w * 0.72f, h * 0.40f)
+                    lineTo(w * 0.28f, h * 0.40f)
+                    close()
+                }
+                drawPath(wand, tipGrad)
+                drawCircle(Color(0xFFFDE047).copy(alpha = 0.85f), w * 0.16f, Offset(cx, h * 0.09f))
+                drawCircle(Color.White, w * 0.07f, Offset(cx, h * 0.09f))
+                drawRect(Color(0xFFA855F7), Offset(w * 0.23f, h * 0.52f), Size(w * 0.54f, h * 0.07f))
             }
             "fineliner" -> {
                 // Needle-tip technical pen

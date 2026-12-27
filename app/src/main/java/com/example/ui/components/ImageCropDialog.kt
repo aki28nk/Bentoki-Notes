@@ -106,7 +106,8 @@ private val STICKER_SHAPES = listOf(
 fun ImageCropDialog(
     sourceRef: String,
     onCropped: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onCroppedWithMeta: ((path: String, scale: Float, rotationDeg: Float, tiltX: Float, tiltY: Float, opacity: Float, edgePx: Float, peeled: Boolean, isSticker: Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -118,12 +119,17 @@ fun ImageCropDialog(
     var leftFrac by remember { mutableFloatStateOf(0f) }
     var rightFrac by remember { mutableFloatStateOf(1f) }
     var rotationDeg by remember { mutableFloatStateOf(0f) }
+    var imageScale by remember { mutableFloatStateOf(1f) }
+    var tiltX by remember { mutableFloatStateOf(0f) }
+    var tiltY by remember { mutableFloatStateOf(0f) }
+    var opacity by remember { mutableFloatStateOf(1f) }
     var preset by remember { mutableStateOf("Full") }
     var removeBg by remember { mutableStateOf(false) }
     var bgSensitivity by remember { mutableFloatStateOf(0.24f) }
     var stickerShape by remember { mutableStateOf("none") }
     var stickerOutlinePx by remember { mutableFloatStateOf(18f) }
     var stickerShadow by remember { mutableStateOf(true) }
+    var stickerPeeled by remember { mutableStateOf(false) }
 
     var aiCutoutBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isRunningAiCutout by remember { mutableStateOf(false) }
@@ -232,7 +238,15 @@ fun ImageCropDialog(
                             .fillMaxWidth()
                             .height(200.dp)
                             .padding(if (stickerShape != "none") 10.dp else 0.dp)
-                            .graphicsLayer { rotationZ = animatedRotation }
+                            .graphicsLayer {
+                                scaleX = imageScale
+                                scaleY = imageScale
+                                rotationZ = animatedRotation
+                                rotationX = tiltX
+                                rotationY = tiltY
+                                alpha = opacity
+                                cameraDistance = 12f * density
+                            }
                         val previewBitmap = cutoutPreview?.takeIf { !it.isRecycled }
                         if ((removeBg || aiCutoutBitmap != null) && previewBitmap != null) {
                             Image(
@@ -396,7 +410,7 @@ fun ImageCropDialog(
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isRunningAiCutout) "Isolating with Gemini…" else "Gemini AI Cutout (Best Quality)", fontWeight = FontWeight.SemiBold)
+                                Text(if (isRunningAiCutout) "Isolating with Nano Banana…" else "Nano Banana AI Cutout (Best Quality)", fontWeight = FontWeight.SemiBold)
                             }
 
                             val errText = aiCutoutError
@@ -471,7 +485,25 @@ fun ImageCropDialog(
                                     Text("Soft Sticker Shadow", style = MaterialTheme.typography.labelMedium, color = Color.White)
                                     Switch(checked = stickerShadow, onCheckedChange = { stickerShadow = it })
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Subtle Peeled-Edge Look", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                    Switch(checked = stickerPeeled, onCheckedChange = { stickerPeeled = it })
+                                }
                             }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Opacity", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA0A0AA))
+                                Text("${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = SolarYellow)
+                            }
+                            Slider(
+                                value = opacity,
+                                onValueChange = { opacity = it },
+                                valueRange = 0.2f..1f,
+                                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SolarYellow)
+                            )
                         }
                     }
 
@@ -513,14 +545,51 @@ fun ImageCropDialog(
                                 haptics.tap()
                                 leftFrac = 0f; topFrac = 0f; rightFrac = 1f; bottomFrac = 1f
                                 rotationDeg = 0f
+                                imageScale = 1f
+                                tiltX = 0f
+                                tiltY = 0f
+                                opacity = 1f
                                 preset = "Full"
                                 removeBg = false
                                 stickerShape = "none"
+                                stickerPeeled = false
                                 aiCutoutBitmap = null
                                 aiCutoutError = null
                             },
                             modifier = Modifier.clip(CircleShape).background(Color(0xFF26262E))
                         )
+                    }
+
+                    // Free-angle rotation, zoom, and perspective tilt controls
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Free Angle", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA0A0AA))
+                        Text("${rotationDeg.toInt()}°", style = MaterialTheme.typography.labelSmall, color = SolarYellow)
+                    }
+                    Slider(
+                        value = rotationDeg,
+                        onValueChange = { rotationDeg = it },
+                        valueRange = -180f..180f,
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SolarYellow)
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Zoom / Size", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA0A0AA))
+                        Text("${String.format(java.util.Locale.US, "%.2fx", imageScale)}", style = MaterialTheme.typography.labelSmall, color = SolarYellow)
+                    }
+                    Slider(
+                        value = imageScale,
+                        onValueChange = { imageScale = it },
+                        valueRange = 0.5f..2.6f,
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SolarYellow)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Tilt X (${tiltX.toInt()}°)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA0A0AA))
+                            Slider(value = tiltX, onValueChange = { tiltX = it }, valueRange = -32f..32f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SolarYellow))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Tilt Y (${tiltY.toInt()}°)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA0A0AA))
+                            Slider(value = tiltY, onValueChange = { tiltY = it }, valueRange = -32f..32f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SolarYellow))
+                        }
                     }
 
                     Text("Vertical Trim", style = MaterialTheme.typography.labelMedium, color = Color(0xFFA0A0AA))
@@ -568,7 +637,7 @@ fun ImageCropDialog(
                                             topFrac = topFrac,
                                             rightFrac = rightFrac,
                                             bottomFrac = bottomFrac,
-                                            rotationDegrees = normRot,
+                                            rotationDegrees = 0f,
                                             removeBg = removeBg,
                                             bgSensitivity = bgSensitivity
                                         )
@@ -583,7 +652,23 @@ fun ImageCropDialog(
                                 }
                                 isSaving = false
                                 haptics.success()
-                                onCropped(savedPath ?: sourceRef)
+                                val finalRef = savedPath ?: sourceRef
+                                val metaCb = onCroppedWithMeta
+                                if (metaCb != null) {
+                                    metaCb(
+                                        finalRef,
+                                        imageScale,
+                                        rotationDeg,
+                                        tiltX,
+                                        tiltY,
+                                        opacity,
+                                        if (stickerShape != "none") stickerOutlinePx else 0f,
+                                        stickerPeeled,
+                                        stickerShape != "none" || removeBg
+                                    )
+                                } else {
+                                    onCropped(finalRef)
+                                }
                             }
                         },
                         enabled = !isSaving && !isRunningAiCutout,

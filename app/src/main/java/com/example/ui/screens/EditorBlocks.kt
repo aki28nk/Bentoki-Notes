@@ -29,10 +29,9 @@ import androidx.compose.material.icons.Icons
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
@@ -91,14 +90,18 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.data.ChecklistItem
 import com.example.data.NoteBlock
@@ -113,6 +116,65 @@ import com.example.util.LocalHaptics
 import com.example.util.VoiceNotePlayer
 import kotlinx.coroutines.delay
 import java.io.File
+
+@Composable
+private fun BlockDragHandle(
+    tint: Color,
+    contentDescription: String,
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?
+) {
+    if (onMoveUp == null && onMoveDown == null) return
+    val haptics = LocalHaptics.current
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(if (dragging) tint.copy(alpha = 0.16f) else Color.Transparent)
+            .pointerInput(onMoveUp, onMoveDown) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        dragAccum = 0f
+                        dragging = true
+                        haptics.tick()
+                    },
+                    onDragCancel = {
+                        dragAccum = 0f
+                        dragging = false
+                    },
+                    onDragEnd = {
+                        dragAccum = 0f
+                        dragging = false
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragAccum += dragAmount.y
+                        val threshold = 64f
+                        if (dragAccum <= -threshold && onMoveUp != null) {
+                            dragAccum = 0f
+                            haptics.tick()
+                            onMoveUp()
+                        } else if (dragAccum >= threshold && onMoveDown != null) {
+                            dragAccum = 0f
+                            haptics.tick()
+                            onMoveDown()
+                        }
+                    }
+                )
+            }
+            .padding(6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.DragIndicator,
+            contentDescription = contentDescription,
+            tint = if (dragging) tint else tint.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
 
 @Composable
 fun RichChecklistSection(
@@ -147,21 +209,17 @@ fun RichChecklistSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                BlockDragHandle(
+                    tint = muted,
+                    contentDescription = "Long press and drag to reorder tasks",
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown
+                )
                 Text(
                     text = "Tasks  $doneCount/${items.size}",
                     style = MaterialTheme.typography.labelLarge,
                     color = muted
                 )
-                if (onMoveUp != null) {
-                    IconButton(onClick = onMoveUp, modifier = Modifier.minimumInteractiveComponentSize().size(28.dp)) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move tasks up", tint = muted, modifier = Modifier.size(15.dp))
-                    }
-                }
-                if (onMoveDown != null) {
-                    IconButton(onClick = onMoveDown, modifier = Modifier.minimumInteractiveComponentSize().size(28.dp)) {
-                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move tasks down", tint = muted, modifier = Modifier.size(15.dp))
-                    }
-                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (doneCount > 0) {
@@ -362,12 +420,112 @@ fun ImageSlideBlockCard(
     onDelete: () -> Unit,
     onResizeHeight: ((Int) -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
-    onMoveDown: (() -> Unit)? = null
+    onMoveDown: (() -> Unit)? = null,
+    onUpdateBlock: ((NoteBlock) -> Unit)? = null
 ) {
-    if (block.imageRefs.isEmpty()) return
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     val density = androidx.compose.ui.platform.LocalDensity.current
+    var showTransformPanel by remember(block.id) { mutableStateOf(false) }
+
+    // Dedicated Emoji Sticker renderer with die-cut edge, opacity, tilt, and peeled curl
+    if (block.isSticker && block.stickerEmoji.isNotBlank()) {
+        val edgeDp = block.stickerEdgePx.coerceIn(0.0, 24.0).toFloat()
+        val scale = block.imageScale.coerceIn(0.5, 2.6).toFloat()
+        val rotZ = block.imageRotationDeg.coerceIn(-180.0, 180.0).toFloat()
+        val tiltX = block.imageTiltX.coerceIn(-32.0, 32.0).toFloat()
+        val tiltY = block.imageTiltY.coerceIn(-32.0, 32.0).toFloat()
+        val alpha = block.stickerOpacity.coerceIn(0.2, 1.0).toFloat()
+        var dragX by remember(block.id, block.posX) { mutableFloatStateOf(block.posX.toFloat()) }
+        var dragY by remember(block.id, block.posY) { mutableFloatStateOf(block.posY.toFloat()) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .pointerInput(block.id) {
+                        detectDragGestures(
+                            onDragStart = { haptics.tick() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragX = (dragX + dragAmount.x).coerceIn(-150f, 150f)
+                                dragY = (dragY + dragAmount.y).coerceIn(-140f, 140f)
+                            },
+                            onDragEnd = {
+                                onUpdateBlock?.invoke(block.copy(posX = dragX.toDouble(), posY = dragY.toDouble()))
+                            }
+                        )
+                    }
+                    .clickable { showTransformPanel = !showTransformPanel }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        rotationZ = rotZ
+                        rotationX = tiltX
+                        rotationY = tiltY
+                        cameraDistance = 14f * density.density
+                        this.alpha = alpha
+                    }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (edgeDp > 0.5f) Color.White else Color.Transparent,
+                    shadowElevation = if (block.stickerPeeled) 10.dp else 2.dp,
+                    border = if (edgeDp > 0.5f) BorderStroke((edgeDp * 0.25f).coerceIn(1f, 6f).dp, Color.White) else null
+                ) {
+                    Box(modifier = Modifier.padding((edgeDp * 0.7f + 8f).dp)) {
+                        Text(
+                            text = block.stickerEmoji,
+                            fontSize = 68.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        if (block.stickerPeeled) {
+                            Canvas(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .align(Alignment.BottomEnd)
+                            ) {
+                                val curl = Path().apply {
+                                    moveTo(size.width, 0f)
+                                    lineTo(0f, size.height)
+                                    lineTo(size.width, size.height)
+                                    close()
+                                }
+                                drawPath(curl, Color.Black.copy(alpha = 0.16f))
+                                val lift = Path().apply {
+                                    moveTo(size.width, 0f)
+                                    lineTo(0f, size.height)
+                                    lineTo(0f, 0f)
+                                    close()
+                                }
+                                drawPath(lift, Color.White.copy(alpha = 0.65f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showTransformPanel) {
+                StickerTransformControls(
+                    block = block,
+                    ink = ink,
+                    showEdgeSlider = true,
+                    onUpdateBlock = onUpdateBlock,
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown,
+                    onDelete = onDelete
+                )
+            }
+        }
+        return
+    }
+
+    if (block.imageRefs.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { block.imageRefs.size })
     val isPolaroid = block.imageEffect == "polaroid"
     val filter = remember(block.imageEffect) { effectColorFilter(block.imageEffect) }
@@ -377,6 +535,12 @@ fun ImageSlideBlockCard(
     var dragHeightDp by remember(block.id, block.coverHeightDp) {
         mutableFloatStateOf(block.coverHeightDp.toFloat().coerceIn(0f, 560f))
     }
+    val imgScale = block.imageScale.coerceIn(0.5, 2.6).toFloat()
+    val imgRotZ = block.imageRotationDeg.coerceIn(-180.0, 180.0).toFloat()
+    val imgTiltX = block.imageTiltX.coerceIn(-32.0, 32.0).toFloat()
+    val imgTiltY = block.imageTiltY.coerceIn(-32.0, 32.0).toFloat()
+    val imgAlpha = block.stickerOpacity.coerceIn(0.2, 1.0).toFloat()
+    val hasFreeTransform = imgScale != 1f || imgRotZ != 0f || imgTiltX != 0f || imgTiltY != 0f || imgAlpha != 1f
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -393,13 +557,28 @@ fun ImageSlideBlockCard(
             Modifier.fillMaxWidth()
         }
 
-        Box(modifier = frameMod) {
+        Box(
+            modifier = frameMod.graphicsLayer {
+                if (hasFreeTransform) {
+                    scaleX = imgScale
+                    scaleY = imgScale
+                    rotationZ = imgRotZ
+                    rotationX = imgTiltX
+                    rotationY = imgTiltY
+                    cameraDistance = 14f * density.density
+                    alpha = imgAlpha
+                }
+            }
+        ) {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth()
             ) { idx ->
                 val ref = block.imageRefs[idx]
                 val drawableRes = ImageStorageHelper.resolveDrawableRes(ref)
+                val dataBitmap = remember(ref) {
+                    if (ref.startsWith("data:image/")) ImageStorageHelper.decodeDataUrlBitmap(ref) else null
+                }
                 val heightMod = if (dragHeightDp > 60f) {
                     Modifier.height(dragHeightDp.coerceIn(120f, 560f).dp)
                 } else {
@@ -410,25 +589,58 @@ fun ImageSlideBlockCard(
                         .fillMaxWidth()
                         .then(heightMod)
                         .clip(RoundedCornerShape(if (isPolaroid) 10.dp else 26.dp))
-                        .background(ink.copy(alpha = 0.06f))
+                        .background(if (block.isSticker) Color.Transparent else ink.copy(alpha = 0.06f))
+                        .then(
+                            if (block.stickerPeeled) {
+                                Modifier.shadow(10.dp, RoundedCornerShape(22.dp))
+                            } else Modifier
+                        )
                 ) {
                     val scaleMode = if (dragHeightDp > 60f) ContentScale.Crop else ContentScale.FillWidth
-                    if (drawableRes != null) {
-                        Image(
+                    when {
+                        drawableRes != null -> Image(
                             painter = painterResource(drawableRes),
                             contentDescription = block.caption.ifBlank { "Note image" },
                             contentScale = scaleMode,
                             colorFilter = filter,
                             modifier = Modifier.fillMaxWidth().then(heightMod).then(blurMod)
                         )
-                    } else {
-                        AsyncImage(
+                        dataBitmap != null -> Image(
+                            bitmap = dataBitmap.asImageBitmap(),
+                            contentDescription = block.caption.ifBlank { "Shared note image" },
+                            contentScale = scaleMode,
+                            colorFilter = filter,
+                            modifier = Modifier.fillMaxWidth().then(heightMod).then(blurMod)
+                        )
+                        else -> AsyncImage(
                             model = File(ref),
                             contentDescription = block.caption.ifBlank { "Note image" },
                             contentScale = scaleMode,
                             colorFilter = filter,
                             modifier = Modifier.fillMaxWidth().then(heightMod).then(blurMod)
                         )
+                    }
+                    if (block.stickerPeeled) {
+                        Canvas(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .align(Alignment.BottomEnd)
+                        ) {
+                            val curl = Path().apply {
+                                moveTo(size.width, 0f)
+                                lineTo(0f, size.height)
+                                lineTo(size.width, size.height)
+                                close()
+                            }
+                            drawPath(curl, Color.Black.copy(alpha = 0.18f))
+                            val flap = Path().apply {
+                                moveTo(size.width, 0f)
+                                lineTo(0f, size.height)
+                                lineTo(0f, 0f)
+                                close()
+                            }
+                            drawPath(flap, Color.White.copy(alpha = 0.55f))
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -437,26 +649,36 @@ fun ImageSlideBlockCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (onMoveUp != null) {
+                        if (onMoveUp != null || onMoveDown != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xCC141418),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clickable(onClick = onMoveUp)
+                                color = Color(0xCC141418)
                             ) {
-                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move image up", tint = Color.White, modifier = Modifier.padding(7.dp).size(15.dp))
+                                BlockDragHandle(
+                                    tint = Color.White,
+                                    contentDescription = "Long press and drag to reorder image",
+                                    onMoveUp = onMoveUp,
+                                    onMoveDown = onMoveDown
+                                )
                             }
                         }
-                        if (onMoveDown != null) {
+                        if (onUpdateBlock != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xCC141418),
+                                color = if (showTransformPanel) SolarYellow else Color(0xCC141418),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clickable(onClick = onMoveDown)
+                                    .clickable {
+                                        haptics.tick()
+                                        showTransformPanel = !showTransformPanel
+                                    }
                             ) {
-                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move image down", tint = Color.White, modifier = Modifier.padding(7.dp).size(15.dp))
+                                Text(
+                                    text = "Tilt / Zoom",
+                                    color = if (showTransformPanel) Color(0xFF141418) else Color.White,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
                             }
                         }
                         Surface(
@@ -472,7 +694,7 @@ fun ImageSlideBlockCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Rounded.Crop, contentDescription = "Edit image or sticker", tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text("Edit / Sticker", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                Text("Edit", color = Color.White, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         Surface(
@@ -529,6 +751,18 @@ fun ImageSlideBlockCard(
             }
         }
 
+        if (showTransformPanel) {
+            StickerTransformControls(
+                block = block,
+                ink = ink,
+                showEdgeSlider = block.isSticker,
+                onUpdateBlock = onUpdateBlock,
+                onMoveUp = onMoveUp,
+                onMoveDown = onMoveDown,
+                onDelete = onDelete
+            )
+        }
+
         // Soft pill strip for Image Effects
         Row(
             modifier = Modifier
@@ -579,6 +813,124 @@ fun ImageSlideBlockCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StickerTransformControls(
+    block: NoteBlock,
+    ink: Color,
+    showEdgeSlider: Boolean,
+    onUpdateBlock: ((NoteBlock) -> Unit)?,
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ink.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, ink.copy(alpha = 0.14f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BlockDragHandle(
+                        tint = ink,
+                        contentDescription = "Drag to reorder sticker",
+                        onMoveUp = onMoveUp,
+                        onMoveDown = onMoveDown
+                    )
+                    Text("Free Transform", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = ink)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        onUpdateBlock?.invoke(
+                            block.copy(
+                                imageScale = 1.0,
+                                imageRotationDeg = 0.0,
+                                imageTiltX = 0.0,
+                                imageTiltY = 0.0,
+                                stickerOpacity = 1.0
+                            )
+                        )
+                    }) { Text("Reset", color = ink) }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete sticker", tint = CoralTerracotta, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            TransformSliderRow("Size", block.imageScale.toFloat(), 0.5f..2.6f, "${(block.imageScale * 100).roundToInt()}%", ink) {
+                onUpdateBlock?.invoke(block.copy(imageScale = it.toDouble()))
+            }
+            TransformSliderRow("Rotate", block.imageRotationDeg.toFloat(), -180f..180f, "${block.imageRotationDeg.roundToInt()}°", ink) {
+                onUpdateBlock?.invoke(block.copy(imageRotationDeg = it.toDouble()))
+            }
+            TransformSliderRow("Tilt X", block.imageTiltX.toFloat(), -32f..32f, "${block.imageTiltX.roundToInt()}°", ink) {
+                onUpdateBlock?.invoke(block.copy(imageTiltX = it.toDouble()))
+            }
+            TransformSliderRow("Tilt Y", block.imageTiltY.toFloat(), -32f..32f, "${block.imageTiltY.roundToInt()}°", ink) {
+                onUpdateBlock?.invoke(block.copy(imageTiltY = it.toDouble()))
+            }
+            TransformSliderRow("Opacity", block.stickerOpacity.toFloat(), 0.2f..1f, "${(block.stickerOpacity * 100).roundToInt()}%", ink) {
+                onUpdateBlock?.invoke(block.copy(stickerOpacity = it.toDouble()))
+            }
+            if (showEdgeSlider) {
+                TransformSliderRow("Edge", block.stickerEdgePx.toFloat(), 0f..24f, "${block.stickerEdgePx.roundToInt()}dp", ink) {
+                    onUpdateBlock?.invoke(block.copy(stickerEdgePx = it.toDouble()))
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (block.stickerPeeled) SolarYellow else ink.copy(alpha = 0.1f),
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable { onUpdateBlock?.invoke(block.copy(stickerPeeled = !block.stickerPeeled)) }
+            ) {
+                Text(
+                    text = if (block.stickerPeeled) "Peeled Edge: On" else "Peeled Edge: Off",
+                    color = if (block.stickerPeeled) Color(0xFF141418) else ink,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransformSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    readout: String,
+    ink: Color,
+    onChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.8f), modifier = Modifier.width(46.dp))
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = CoralTerracotta,
+                activeTrackColor = CoralTerracotta,
+                inactiveTrackColor = ink.copy(alpha = 0.2f)
+            ),
+            modifier = Modifier.weight(1f).height(28.dp)
+        )
+        Text(readout, style = MaterialTheme.typography.labelSmall, color = ink, modifier = Modifier.width(44.dp), textAlign = TextAlign.End)
     }
 }
 
@@ -675,16 +1027,12 @@ fun StickyNoteWidgetBlock(
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = textInk.copy(alpha = 0.62f)
                             )
-                            if (onMoveUp != null) {
-                                IconButton(onClick = onMoveUp, modifier = Modifier.minimumInteractiveComponentSize().size(24.dp)) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move sticky up", tint = textInk.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
-                                }
-                            }
-                            if (onMoveDown != null) {
-                                IconButton(onClick = onMoveDown, modifier = Modifier.minimumInteractiveComponentSize().size(24.dp)) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move sticky down", tint = textInk.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
-                                }
-                            }
+                            BlockDragHandle(
+                                tint = textInk,
+                                contentDescription = "Long press and drag to reorder sticky note",
+                                onMoveUp = onMoveUp,
+                                onMoveDown = onMoveDown
+                            )
                         }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1071,16 +1419,12 @@ fun ReminderWidgetBlock(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onMoveUp != null) {
-                    IconButton(onClick = onMoveUp, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move reminder up", tint = muted, modifier = Modifier.size(15.dp))
-                    }
-                }
-                if (onMoveDown != null) {
-                    IconButton(onClick = onMoveDown, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move reminder down", tint = muted, modifier = Modifier.size(15.dp))
-                    }
-                }
+                BlockDragHandle(
+                    tint = muted,
+                    contentDescription = "Long press and drag to reorder reminder",
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown
+                )
                 IconButton(onClick = {
                     if (onUpdate != null) {
                         draftLabel = block.reminderLabel.ifBlank { "Reminder" }
@@ -1304,18 +1648,14 @@ fun TimerWidgetBlock(
                 }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Reset timer", tint = muted, modifier = Modifier.size(18.dp))
                 }
-                if (onMoveUp != null) {
-                    IconButton(onClick = onMoveUp, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move timer up", tint = muted, modifier = Modifier.size(14.dp))
-                    }
-                }
-                if (onMoveDown != null) {
-                    IconButton(onClick = onMoveDown, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move timer down", tint = muted, modifier = Modifier.size(14.dp))
-                    }
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove timer", tint = muted, modifier = Modifier.size(17.dp))
+                BlockDragHandle(
+                    tint = muted,
+                    contentDescription = "Long press and drag to reorder timer",
+                    onMoveUp = onMoveUp,
+                    onMoveDown = onMoveDown
+                )
+                IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove timer", tint = muted, modifier = Modifier.size(18.dp))
                 }
             }
         }

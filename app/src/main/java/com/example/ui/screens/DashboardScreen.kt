@@ -21,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,17 +60,23 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -181,6 +188,11 @@ fun DashboardScreen(
     onOpenAiChat: () -> Unit = {},
     onCreateSharedNote: () -> Unit = {},
     onShareExistingNote: (NoteDocument) -> Unit = {},
+    onSetSortOrder: (String) -> Unit = {},
+    onSaveCoverHeight: (String, Int) -> Unit = { _, _ -> },
+    onSaveManualOrder: (List<String>) -> Unit = {},
+    onMoveNotesToCategory: (Set<String>, String) -> Unit = { _, _ -> },
+    onOpenSuperShare: (NoteDocument?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
@@ -226,10 +238,32 @@ fun DashboardScreen(
         label = "menu_btn_scale"
     )
 
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showMoveCategoryDialog by remember { mutableStateOf(false) }
+    var reorderMode by remember { mutableStateOf(false) }
+    val coverHeightsMap = remember(preferences.coverHeightsJson) {
+        runCatching {
+            val obj = org.json.JSONObject(preferences.coverHeightsJson.ifBlank { "{}" })
+            buildMap<String, Int> {
+                obj.keys().forEach { k -> put(k, obj.optInt(k, 0)) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+    val manualOrderIds = remember(preferences.manualNoteOrderJson) {
+        runCatching {
+            val arr = org.json.JSONArray(preferences.manualNoteOrderJson.ifBlank { "[]" })
+            buildList<String> {
+                for (i in 0 until arr.length()) add(arr.optString(i))
+            }
+        }.getOrDefault(emptyList())
+    }
+
     // Proper BackHandler hierarchy
-    BackHandler(enabled = isSelectionMode || showCombineFolderDialog || showRightMenuDrawer || showLeftNotesDrawer || showCreatePicker || activeCollectionId != null) {
+    BackHandler(enabled = isSelectionMode || reorderMode || showMoveCategoryDialog || showCombineFolderDialog || showRightMenuDrawer || showLeftNotesDrawer || showCreatePicker || activeCollectionId != null) {
         when {
+            showMoveCategoryDialog -> showMoveCategoryDialog = false
             showCombineFolderDialog -> showCombineFolderDialog = false
+            reorderMode -> reorderMode = false
             isSelectionMode -> selectedIds = emptySet()
             showCreatePicker -> showCreatePicker = false
             showRightMenuDrawer -> showRightMenuDrawer = false
@@ -238,14 +272,17 @@ fun DashboardScreen(
         }
     }
 
-    val allNotes = (notesState as? UiState.Success)?.data.orEmpty().filter { !it.isTrashed() }
-    val activeCollection = allNotes.firstOrNull { it.id == activeCollectionId }
-    val regularNotes = allNotes.filter { it.noteType != "collection" }
-    val collections = allNotes.filter { it.noteType == "collection" }
+    val allNotes = remember(notesState) {
+        (notesState as? UiState.Success)?.data.orEmpty().filter { !it.isTrashed() }
+    }
+    val activeCollection = remember(allNotes, activeCollectionId) {
+        allNotes.firstOrNull { it.id == activeCollectionId }
+    }
+    val regularNotes = remember(allNotes) { allNotes.filter { it.noteType != "collection" } }
+    val collections = remember(allNotes) { allNotes.filter { it.noteType == "collection" } }
 
-    val filteredNotes = remember(allNotes, selectedCategorySlug, activeCollectionId, searchQuery) {
+    val filteredNotes = remember(allNotes, selectedCategorySlug, activeCollectionId, searchQuery, preferences.noteSortOrder, manualOrderIds) {
         val base = when {
-            // Show BOTH notes and sub-folders inside the opened folder!
             activeCollectionId != null -> allNotes.filter { it.parentCollectionId == activeCollectionId }
             selectedCategorySlug == "all" -> allNotes.filter { it.parentCollectionId.isNullOrBlank() }
             selectedCategorySlug == "important" -> regularNotes.filter { it.important }
@@ -253,11 +290,23 @@ fun DashboardScreen(
             selectedCategorySlug == "shared" -> regularNotes.filter { it.isSharedWithOthers() }
             else -> regularNotes.filter { it.categoryId == selectedCategorySlug }
         }
-        if (searchQuery.isBlank()) base
+        val searched = if (searchQuery.isBlank()) base
         else base.filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
                 it.blocks.any { b -> b.text.contains(searchQuery, ignoreCase = true) || b.transcript.contains(searchQuery, ignoreCase = true) } ||
                 it.checklistItems.any { c -> c.text.contains(searchQuery, ignoreCase = true) }
+        }
+        // Use createdAt for stable ordering so liking a note NEVER moves it!
+        when (preferences.noteSortOrder) {
+            "oldest" -> searched.sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+            "manual" -> {
+                val indexMap = manualOrderIds.withIndex().associate { it.value to it.index }
+                searched.sortedWith(
+                    compareBy<NoteDocument> { indexMap[it.id] ?: Int.MAX_VALUE }
+                        .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                )
+            }
+            else -> searched.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
         }
     }
 
@@ -344,10 +393,10 @@ fun DashboardScreen(
                     }
                 } else {
                     Text(
-                        text = "My\nNotes",
+                        text = "Bentoki\nNotes",
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 38.sp,
-                            lineHeight = 40.sp,
+                            fontSize = 34.sp,
+                            lineHeight = 36.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = (-0.8).sp
                         ),
@@ -511,6 +560,80 @@ fun DashboardScreen(
                                 animStyle = IconAnimStyle.ROTATE
                             )
                         }
+                        Box {
+                            AnimatedIconButton(
+                                icon = Icons.Rounded.FilterList,
+                                contentDescription = "Sort and filter notes",
+                                onClick = {
+                                    haptics.tap()
+                                    showSortMenu = true
+                                },
+                                tint = if (preferences.noteSortOrder != "newest" || reorderMode) SolarYellow else mutedText,
+                                iconSize = 20.dp,
+                                animStyle = IconAnimStyle.BOUNCE,
+                                modifier = Modifier.testTag("dashboard_sort_filter_button")
+                            )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (preferences.noteSortOrder == "newest") "Newest → Oldest ✓" else "Newest → Oldest") },
+                                    onClick = {
+                                        showSortMenu = false
+                                        reorderMode = false
+                                        onSetSortOrder("newest")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (preferences.noteSortOrder == "oldest") "Oldest → Newest ✓" else "Oldest → Newest") },
+                                    onClick = {
+                                        showSortMenu = false
+                                        reorderMode = false
+                                        onSetSortOrder("oldest")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (preferences.noteSortOrder == "manual" || reorderMode) "Manual Order (Reorder) ✓" else "Manual Order (Reorder)") },
+                                    onClick = {
+                                        showSortMenu = false
+                                        if (manualOrderIds.isEmpty()) {
+                                            onSaveManualOrder(filteredNotes.map { it.id })
+                                        }
+                                        onSetSortOrder("manual")
+                                        reorderMode = !reorderMode
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (reorderMode) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = SolarYellow.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .padding(horizontal = 20.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Long-press & drag a note to reorder", style = MaterialTheme.typography.labelSmall, color = onCanvas)
+                            Text(
+                                "Done",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (isDark) SolarYellow else Color(0xFF8A6000),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { reorderMode = false }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -600,31 +723,29 @@ fun DashboardScreen(
                                 }
                             }
                         }
-                        // Quick '+' button right after 'Shared' pill to add a custom category from home!
-                        if (slug == "shared") {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isDark) Color(0xFF23232A) else Color(0xFFFFFFFF),
-                                border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.72f)),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        haptics.tap()
-                                        onOpenCategories()
-                                    }
-                                    .testTag("category_pill_add")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Add category",
-                                        tint = if (isDark) SolarYellow else Color(0xFF8A6000),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                    }
+                    // Add Category '+' pill placed at the END of the category list
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isDark) Color(0xFF23232A) else Color(0xFFFFFFFF),
+                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptics.tap()
+                                onOpenCategories()
                             }
+                            .testTag("category_pill_add")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add category",
+                                tint = if (isDark) SolarYellow else Color(0xFF8A6000),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -764,20 +885,57 @@ fun DashboardScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
                                                 row.items.forEach { cardNote ->
-                                                    BentoNoteCard(
-                                                        note = cardNote,
-                                                        onOpen = { onOpenNote(cardNote.id) },
-                                                        onToggleFavorite = { onToggleFavorite(cardNote) },
-                                                        onToggleChecklistItem = { onToggleChecklistItem(cardNote, it) },
-                                                        onDeleteSnap = { onDeleteNoteWithSnap(cardNote) },
-                                                        isSelectionMode = isSelectionMode,
-                                                        isSelected = cardNote.id in selectedIds,
-                                                        onToggleSelect = {
-                                                            selectedIds = if (cardNote.id in selectedIds) selectedIds - cardNote.id else selectedIds + cardNote.id
-                                                        },
-                                                        onEnterSelection = { selectedIds = selectedIds + cardNote.id },
-                                                        modifier = Modifier.weight(1f)
-                                                    )
+                                                    val idxInList = filteredNotes.indexOfFirst { it.id == cardNote.id }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .then(
+                                                                if (reorderMode) {
+                                                                    Modifier.pointerInput(cardNote.id, filteredNotes) {
+                                                                        detectDragGesturesAfterLongPress(
+                                                                            onDragStart = { haptics.tick() },
+                                                                            onDrag = { change, dragAmount ->
+                                                                                change.consume()
+                                                                                val currentIds = filteredNotes.map { it.id }.toMutableList()
+                                                                                val curIdx = currentIds.indexOf(cardNote.id)
+                                                                                if (curIdx >= 0) {
+                                                                                    val targetIdx = when {
+                                                                                        dragAmount.y > 48f && curIdx < currentIds.lastIndex -> curIdx + 1
+                                                                                        dragAmount.y < -48f && curIdx > 0 -> curIdx - 1
+                                                                                        dragAmount.x > 64f && curIdx < currentIds.lastIndex -> curIdx + 1
+                                                                                        dragAmount.x < -64f && curIdx > 0 -> curIdx - 1
+                                                                                        else -> curIdx
+                                                                                    }
+                                                                                    if (targetIdx != curIdx) {
+                                                                                        val moved = currentIds.removeAt(curIdx)
+                                                                                        currentIds.add(targetIdx, moved)
+                                                                                        haptics.tick()
+                                                                                        onSaveManualOrder(currentIds)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        )
+                                                                    }
+                                                                } else Modifier
+                                                            )
+                                                    ) {
+                                                        BentoNoteCard(
+                                                            note = cardNote,
+                                                            onOpen = { if (!reorderMode) onOpenNote(cardNote.id) },
+                                                            onToggleFavorite = { onToggleFavorite(cardNote) },
+                                                            onToggleChecklistItem = { onToggleChecklistItem(cardNote, it) },
+                                                            onDeleteSnap = { onDeleteNoteWithSnap(cardNote) },
+                                                            isSelectionMode = isSelectionMode,
+                                                            isSelected = cardNote.id in selectedIds,
+                                                            onToggleSelect = {
+                                                                selectedIds = if (cardNote.id in selectedIds) selectedIds - cardNote.id else selectedIds + cardNote.id
+                                                            },
+                                                            onEnterSelection = { if (!reorderMode) selectedIds = selectedIds + cardNote.id },
+                                                            customCoverHeightDp = coverHeightsMap[cardNote.id]?.takeIf { it >= 132 },
+                                                            onCoverHeightChange = { hDp -> onSaveCoverHeight(cardNote.id, hDp) },
+                                                            isDragging = reorderMode && idxInList >= 0
+                                                        )
+                                                    }
                                                 }
                                                 repeat((columns - row.items.size).coerceAtLeast(0)) {
                                                     Spacer(modifier = Modifier.weight(1f))
@@ -823,7 +981,9 @@ fun DashboardScreen(
                                         onToggleSelect = {
                                             selectedIds = if (note.id in selectedIds) selectedIds - note.id else selectedIds + note.id
                                         },
-                                        onEnterSelection = { selectedIds = selectedIds + note.id }
+                                        onEnterSelection = { selectedIds = selectedIds + note.id },
+                                        customCoverHeightDp = coverHeightsMap[note.id]?.takeIf { it >= 132 },
+                                        onCoverHeightChange = { hDp -> onSaveCoverHeight(note.id, hDp) }
                                     )
                                 }
                                 }
@@ -874,7 +1034,7 @@ fun DashboardScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    CreateQuickChip("Note", Icons.Rounded.Add, WarmCream, onCanvas) {
+                    CreateQuickChip("Notes", Icons.Rounded.Add, WarmCream, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote("text", "#F5EED8", emptyList())
                     }
@@ -897,6 +1057,10 @@ fun DashboardScreen(
                     CreateQuickChip("Folder", Icons.Rounded.CreateNewFolder, SageGreen, onCanvas) {
                         showCreatePicker = false
                         onCreateQuickNote("collection", "#F5EED8", emptyList())
+                    }
+                    CreateQuickChip("Super Share", Icons.Rounded.NearMe, Color(0xFFC4B5FD), onCanvas) {
+                        showCreatePicker = false
+                        onOpenSuperShare(null)
                     }
                 }
             }
@@ -958,6 +1122,16 @@ fun DashboardScreen(
                             showCombineFolderDialog = true
                         },
                         modifier = Modifier.testTag("multiselect_folder")
+                    )
+                    AnimatedIconButton(
+                        icon = Icons.Rounded.Label,
+                        contentDescription = "Move to category",
+                        tint = SolarYellow,
+                        onClick = {
+                            haptics.tap()
+                            showMoveCategoryDialog = true
+                        },
+                        modifier = Modifier.testTag("multiselect_category")
                     )
                     AnimatedIconButton(
                         icon = Icons.Rounded.Share,
@@ -1239,6 +1413,19 @@ fun DashboardScreen(
                             onOpenSocialMenu()
                         }
                         DrawerActionRow(
+                            icon = Icons.Rounded.NearMe,
+                            title = "Super Share",
+                            subtitle = "Transfer notes & folders by code",
+                            tint = Color(0xFFC4B5FD),
+                            surface = surfaceBg,
+                            onCanvas = onCanvas,
+                            muted = mutedText,
+                            testTag = "menu_super_share"
+                        ) {
+                            showRightMenuDrawer = false
+                            onOpenSuperShare(null)
+                        }
+                        DrawerActionRow(
                             icon = Icons.Rounded.Person,
                             title = "Profile",
                             subtitle = "Avatar, name, @username & cloud",
@@ -1357,6 +1544,67 @@ fun DashboardScreen(
                     TextButton(onClick = { showCombineFolderDialog = false }) {
                         Text("Cancel")
                     }
+                }
+            )
+        }
+
+        // Move Selected Notes to Category Dialog
+        if (showMoveCategoryDialog) {
+            AlertDialog(
+                onDismissRequest = { showMoveCategoryDialog = false },
+                shape = RoundedCornerShape(28.dp),
+                title = { Text("Move ${selectedIds.size} item${if (selectedIds.size == 1) "" else "s"} to category") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = {
+                                haptics.success()
+                                onMoveNotesToCategory(selectedIds, "all")
+                                selectedIds = emptySet()
+                                showMoveCategoryDialog = false
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("🗂️", fontSize = 18.sp)
+                                Text("General / Uncategorized")
+                            }
+                        }
+                        categories.forEach { cat ->
+                            Surface(
+                                onClick = {
+                                    haptics.success()
+                                    onMoveNotesToCategory(selectedIds, cat.slug)
+                                    selectedIds = emptySet()
+                                    showMoveCategoryDialog = false
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(cat.emoji, fontSize = 18.sp)
+                                    Text(cat.name)
+                                }
+                            }
+                        }
+                        if (categories.isEmpty()) {
+                            Text("Create a custom category using + at the end of the pill bar.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showMoveCategoryDialog = false }) { Text("Close") }
                 }
             )
         }

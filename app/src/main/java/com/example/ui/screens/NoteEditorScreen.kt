@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,9 +94,16 @@ import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextDecoration
-import com.example.ui.components.BentokiBuiltinKeyboard
+import com.example.ai.AiRepository
+import com.example.ui.components.FloatingStickerOverlayLayer
+import com.example.ui.components.NekoAiEditSheet
+import com.example.ui.components.NekoCatButton
+import com.example.ui.components.NekoLogoMark
+import com.example.ui.components.StickersMenuSheet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -137,6 +145,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -319,8 +330,8 @@ fun NoteEditorScreen(
     onOpenTranslator: (initialText: String, onReplace: ((String) -> Unit)?) -> Unit = { _, _ -> },
     onOpenAiBuilder: () -> Unit = {},
     onDeleteWithSnap: (NoteDocument) -> Unit,
-    useBuiltinKeyboard: Boolean = false,
-    onToggleBuiltinKeyboard: (Boolean) -> Unit = {}
+    currentUserId: String = "",
+    onLeaveGroup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -329,7 +340,7 @@ fun NoteEditorScreen(
 
     // Local draft state so typing, drawing, and checklists feel 120fps instant
     var draft by remember(note.id) { mutableStateOf(note) }
-    var bottomMode by remember { mutableStateOf(EditorBottomMode.TOOLS) }
+    var bottomMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(EditorBottomMode.TOOLS) }
     val isDrawMode = bottomMode == EditorBottomMode.DRAW
     var showSizeSlider by remember { mutableStateOf(false) }
     var showRuler by remember { mutableStateOf(false) }
@@ -347,10 +358,14 @@ fun NoteEditorScreen(
     var focusedHighlightBlockId by remember { mutableStateOf<String?>(null) }
     var activeSelectionRange by remember { mutableStateOf<TextRange?>(null) }
     val blockFieldValues = remember(note.id) { mutableMapOf<String, TextFieldValue>() }
+    val blockFocusRequesters = remember(note.id) { mutableMapOf<String, FocusRequester>() }
+    val titleFocusRequester = remember(note.id) { FocusRequester() }
+    var pendingFocusBlockId by remember(note.id) { mutableStateOf<String?>(null) }
+    var didAutoFocusNewNote by remember(note.id) { mutableStateOf(false) }
     var showLikeBurstInEditor by remember { mutableStateOf(false) }
 
     // Classic editor is default; Easlo is pure black, edge-to-edge full-screen hitting the bottom
-    var useEasloTestMode by remember { mutableStateOf(false) }
+    var useEasloTestMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     // Brush settings
     var brushTip by remember { mutableStateOf("pen") }
@@ -376,17 +391,62 @@ fun NoteEditorScreen(
     var showFontSizePopup by remember { mutableStateOf(false) }
     var sizeSliderDraft by remember { mutableFloatStateOf(16f) }
     var showPaperStyleDialog by remember { mutableStateOf(false) }
-    var showBuiltinKeyboard by remember { mutableStateOf(false) }
+    var showStickersSheet by remember { mutableStateOf(false) }
+    var newlyAddedStickerId by remember { mutableStateOf<String?>(null) }
+    var showNekoSheet by remember { mutableStateOf(false) }
+    var nekoTargetBlockId by remember { mutableStateOf<String?>(null) }
+    var nekoInitialText by remember { mutableStateOf("") }
+    val aiRepository = remember { AiRepository() }
     var activeTypingBlockId by remember { mutableStateOf<String?>(null) }
     val textUndoStack = remember(note.id) { mutableStateListOf<NoteDocument>() }
     val toolsUndoSpin = remember { Animatable(0f) }
 
-    // Auto-draft save debounce (only triggers after edits!)
+    // Ensure freshly created empty text notes are immediately ready to type in
+    LaunchedEffect(note.id) {
+        if (!didAutoFocusNewNote && draft.noteType == "text" && draft.title.isBlank() && draft.blocks.all { it.text.isBlank() }) {
+            didAutoFocusNewNote = true
+            val firstTextBlock = draft.blocks.firstOrNull {
+                it.type !in setOf("divider", "image", "image_slide", "sticky", "voice", "reminder", "timer", "checklist_card", "sticker") && !it.isSticker
+            }
+            if (firstTextBlock == null) {
+                val starter = NoteBlock(type = "paragraph", pageIndex = 0)
+                draft = draft.copy(blocks = draft.blocks + starter)
+                pendingFocusBlockId = starter.id
+            } else {
+                pendingFocusBlockId = firstTextBlock.id
+            }
+        }
+    }
+
+    LaunchedEffect(pendingFocusBlockId, draft.blocks) {
+        val targetId = pendingFocusBlockId ?: return@LaunchedEffect
+        val requester = blockFocusRequesters[targetId]
+        if (requester != null) {
+            delay(80L)
+            runCatching {
+                requester.requestFocus()
+                activeTypingBlockId = targetId
+                keyboardController?.show()
+            }
+            pendingFocusBlockId = null
+        }
+    }
+
+    // Auto-draft save debounce: personal notes save fast (1.2s); shared notes batch gently (2.2s idle, max 6s)
+    // so collaborators receive updates quickly without messaging-app write spam.
     var dirtyCount by remember { mutableStateOf(0) }
     var lastLocalEditMs by remember(note.id) { mutableLongStateOf(0L) }
+    var lastPushMs by remember(note.id) { mutableLongStateOf(0L) }
     LaunchedEffect(dirtyCount) {
         if (dirtyCount > 0) {
-            delay(1200L)
+            val isShared = draft.isSharedWithOthers()
+            val waitMs = if (isShared) 2200L else 1200L
+            val now = System.currentTimeMillis()
+            val overdue = isShared && lastPushMs > 0L && (now - lastPushMs) >= 6000L
+            if (!overdue) {
+                delay(waitMs)
+            }
+            lastPushMs = System.currentTimeMillis()
             onSave(draft, true)
         }
     }
@@ -403,7 +463,8 @@ fun NoteEditorScreen(
             note.shapes != draft.shapes ||
             note.paperStyle != draft.paperStyle ||
             note.colorTheme != draft.colorTheme
-        val idleEnough = dirtyCount == 0 || (now - lastLocalEditMs > 2500L)
+        val settleWindowMs = if (draft.isSharedWithOthers()) 3500L else 2500L
+        val idleEnough = dirtyCount == 0 || (now - lastLocalEditMs > settleWindowMs)
         if ((remoteMs > draftMs && idleEnough) || (remoteDiffers && remoteMs >= draftMs && idleEnough)) {
             draft = note
         } else {
@@ -447,8 +508,8 @@ fun NoteEditorScreen(
         }
     }
 
-    // Easlo mode keeps bottom menu pure solid Black while letting user freely pick ANY Page Color!
-    val pageColor = parseHexColor(draft.colorTheme)
+    // Classic page color stays untouched when toggling Easlo preview mode!
+    val pageColor = if (useEasloTestMode) Color.Black else parseHexColor(draft.colorTheme)
     val ink = pageColor.contrastingInk()
     val muted = pageColor.contrastingMutedInk()
     val controlBg = if (useEasloTestMode) Color(0xFF17171C) else pageColor.tintedControlSurface(0.16f)
@@ -808,9 +869,6 @@ fun NoteEditorScreen(
                                 showMoreMenu = false
                                 val turningOn = !useEasloTestMode
                                 useEasloTestMode = turningOn
-                                if (turningOn && !parseHexColor(draft.colorTheme).isDarkSurface()) {
-                                    mutate { it.copy(colorTheme = "#000000") }
-                                }
                                 haptics.tick()
                             }
                         )
@@ -886,11 +944,51 @@ fun NoteEditorScreen(
                             leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
                             onClick = { showMoreMenu = false; onOpenExportSheet() }
                         )
+                        if (draft.isSharedWithOthers() && currentUserId.isNotBlank() && draft.ownerId != currentUserId) {
+                            DropdownMenuItem(
+                                text = { Text("Leave Group", color = CoralTerracotta) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = CoralTerracotta) },
+                                onClick = { showMoreMenu = false; onLeaveGroup() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete Note") },
                             leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CoralTerracotta) },
                             onClick = { showMoreMenu = false; onDeleteWithSnap(draft) }
                         )
+                    }
+                }
+            }
+
+            // Prominent Exit Drawing Mode bar when drawing is active
+            AnimatedVisibility(visible = isDrawMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = {
+                            haptics.tap()
+                            bottomMode = EditorBottomMode.TOOLS
+                            showSizeSlider = false
+                            showShapePicker = false
+                            showRuler = false
+                        },
+                        shape = CircleShape,
+                        color = CoralTerracotta,
+                        modifier = Modifier.testTag("editor_exit_drawing_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Exit drawing mode", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Text("Exit Drawing", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                        }
                     }
                 }
             }
@@ -938,9 +1036,22 @@ fun NoteEditorScreen(
                         alpha = (1f - abs(pageOffset) * 0.25f).coerceIn(0.65f, 1f)
                     }
                 } else Modifier
-                val pageBlocks = if (draft.slidePagesEnabled) draft.blocks.filter { it.pageIndex == pageIdx } else draft.blocks
-                val pageStrokes = draft.strokes.filter { !draft.slidePagesEnabled || it.pageIndex == pageIdx }
-                val pageShapes = draft.shapes.filter { !draft.slidePagesEnabled || it.pageIndex == pageIdx }
+                val allPageItems = remember(draft.blocks, draft.slidePagesEnabled, pageIdx) {
+                    if (draft.slidePagesEnabled) draft.blocks.filter { it.pageIndex == pageIdx } else draft.blocks
+                }
+                // Stickers float freely over the page like WhatsApp/IRL stickers (never stuck inside sticky-note flow!)
+                val pageStickers = remember(allPageItems) {
+                    allPageItems.filter { it.isSticker || it.type == "sticker" }
+                }
+                val pageBlocks = remember(allPageItems) {
+                    allPageItems.filterNot { it.isSticker || it.type == "sticker" }
+                }
+                val pageStrokes = remember(draft.strokes, draft.slidePagesEnabled, pageIdx) {
+                    draft.strokes.filter { !draft.slidePagesEnabled || it.pageIndex == pageIdx }
+                }
+                val pageShapes = remember(draft.shapes, draft.slidePagesEnabled, pageIdx) {
+                    draft.shapes.filter { !draft.slidePagesEnabled || it.pageIndex == pageIdx }
+                }
 
                 val isA4 = draft.paperStyle == "a4_unruled" || draft.paperStyle == "a4_ruled"
                 val isRuled = draft.paperStyle == "a4_ruled"
@@ -967,20 +1078,6 @@ fun NoteEditorScreen(
                     } else Modifier
 
                     val pageScrollState = rememberScrollState()
-                    val totalTextLen = remember(draft.title, draft.blocks) {
-                        draft.title.length + draft.blocks.sumOf { it.text.length }
-                    }
-                    var prevTextLen by remember(note.id) { mutableLongStateOf(totalTextLen.toLong()) }
-                    // Auto-scroll smoothly when typing downward so active text stays visible
-                    LaunchedEffect(totalTextLen) {
-                        if (totalTextLen > prevTextLen && pageScrollState.maxValue > 0) {
-                            pageScrollState.animateScrollTo(
-                                value = pageScrollState.value.coerceAtLeast(pageScrollState.maxValue - 160),
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                            )
-                        }
-                        prevTextLen = totalTextLen.toLong()
-                    }
 
                     val scrollContainerModifier = Modifier
                         .fillMaxSize()
@@ -1091,8 +1188,9 @@ fun NoteEditorScreen(
                                     ),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                        // Display Title (Borderless)
+                        // Display Title (Borderless, supports selective blur + Neko AI!)
                         if (pageIdx == 0) {
+                            val titleIsFocused = focusedHighlightBlockId == "__title__"
                             BasicTextField(
                                 value = draft.title,
                                 onValueChange = { t ->
@@ -1103,7 +1201,9 @@ fun NoteEditorScreen(
                                 ),
                                 cursorBrush = SolidColor(ink),
                                 decorationBox = { inner ->
-                                    Box(modifier = if (focusedHighlightBlockId != null) bgBlurModifier else Modifier) {
+                                    Box(
+                                        modifier = if (focusedHighlightBlockId != null && !titleIsFocused) bgBlurModifier else Modifier
+                                    ) {
                                         if (draft.title.isEmpty()) {
                                             Text(
                                                 "Untitled Note",
@@ -1114,7 +1214,15 @@ fun NoteEditorScreen(
                                         inner()
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth().testTag("editor_title_input")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(titleFocusRequester)
+                                    .onFocusChanged { fs ->
+                                        if (fs.isFocused) {
+                                            activeTypingBlockId = "__title__"
+                                        }
+                                    }
+                                    .testTag("editor_title_input")
                             )
 
                             // "Shared to" overlapping avatar strip matching attached reference image
@@ -1191,8 +1299,9 @@ fun NoteEditorScreen(
                             }
                         }
 
-                        // Mixed Content Blocks (all freely reorderable!)
+                        // Mixed Content Blocks (all freely reorderable, keyed by id for minimal recomposition!)
                         pageBlocks.forEach { block ->
+                            androidx.compose.runtime.key(block.id) {
                             val isFocused = focusedHighlightBlockId == block.id
                             val blockBlur = if (focusedHighlightBlockId != null && !isFocused) bgBlurModifier else Modifier
 
@@ -1238,7 +1347,7 @@ fun NoteEditorScreen(
                                 "divider" -> Box(
                                     Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = 0.2f)).then(blockBlur)
                                 )
-                                "image", "image_slide" -> Box(modifier = blockBlur) {
+                                "image", "image_slide", "sticker" -> Box(modifier = blockBlur) {
                                     ImageSlideBlockCard(
                                         block = block,
                                         ink = ink,
@@ -1259,7 +1368,14 @@ fun NoteEditorScreen(
                                             }
                                         },
                                         onMoveUp = { moveBlockBy(block.id, -1) },
-                                        onMoveDown = { moveBlockBy(block.id, 1) }
+                                        onMoveDown = { moveBlockBy(block.id, 1) },
+                                        onUpdateBlock = { updated ->
+                                            mutate { n ->
+                                                n.copy(blocks = n.blocks.map {
+                                                    if (it.id == block.id) updated else it
+                                                })
+                                            }
+                                        }
                                     )
                                 }
                                 "sticky" -> Box(modifier = blockBlur) {
@@ -1443,6 +1559,29 @@ fun NoteEditorScreen(
                                                             haptics.toggle()
                                                         }
                                                     )
+                                                    // Neko mini cat shortcut right inside selection pill!
+                                                    Surface(
+                                                        onClick = {
+                                                            haptics.tap()
+                                                            val selText = if (hasSubSelection && selectedRange != null) {
+                                                                block.text.substring(
+                                                                    selectedRange.min.coerceIn(0, block.text.length),
+                                                                    selectedRange.max.coerceIn(0, block.text.length)
+                                                                )
+                                                            } else block.text
+                                                            nekoTargetBlockId = block.id
+                                                            nekoInitialText = selText
+                                                            showNekoSheet = true
+                                                        },
+                                                        shape = CircleShape,
+                                                        color = Color(0xFF1F1F28),
+                                                        border = BorderStroke(1.dp, SolarYellow.copy(alpha = 0.65f)),
+                                                        modifier = Modifier.minimumInteractiveComponentSize().size(34.dp).testTag("selection_neko_button")
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            NekoLogoMark(size = 20.dp)
+                                                        }
+                                                    }
                                                     // Prominent ✓ Tick button to confirm & dismiss selection blur
                                                     Surface(
                                                         onClick = {
@@ -1558,6 +1697,9 @@ fun NoteEditorScreen(
                                         if (list.isEmpty()) TextDecoration.None else TextDecoration.combine(list)
                                     }
 
+                                    val blockFocusRequester = remember(block.id) {
+                                        blockFocusRequesters.getOrPut(block.id) { FocusRequester() }
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1613,16 +1755,6 @@ fun NoteEditorScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .then(boxHighlight)
-                                                        .clickable(
-                                                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                                            indication = null
-                                                        ) {
-                                                            activeTypingBlockId = block.id
-                                                            if (useBuiltinKeyboard) {
-                                                                keyboardController?.hide()
-                                                                showBuiltinKeyboard = true
-                                                            }
-                                                        }
                                                 ) {
                                                     if (block.text.isEmpty() && block.id == pageBlocks.lastOrNull { it.type !in setOf("divider", "image", "image_slide", "sticky", "voice", "reminder", "timer", "checklist_card") }?.id) {
                                                         Text(
@@ -1634,10 +1766,18 @@ fun NoteEditorScreen(
                                                     inner()
                                                 }
                                             },
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(blockFocusRequester)
+                                                .onFocusChanged { fs ->
+                                                    if (fs.isFocused) {
+                                                        activeTypingBlockId = block.id
+                                                    }
+                                                }
                                         )
                                     }
                                 }
+                            }
                             }
                         }
 
@@ -1650,14 +1790,46 @@ fun NoteEditorScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        mutate { n -> n.copy(blocks = n.blocks + NoteBlock(type = "paragraph", pageIndex = pageIdx)) }
+                                        val starter = NoteBlock(type = "paragraph", pageIndex = pageIdx)
+                                        mutate { n -> n.copy(blocks = n.blocks + starter) }
+                                        pendingFocusBlockId = starter.id
                                     }
                                     .padding(vertical = 8.dp)
                             )
                         }
 
-                        // Infinity-scrollable free space below content with one-tap canvas expansion
-                        Spacer(modifier = Modifier.height(extraScrollSpaceDp.dp))
+                        // Infinity-scrollable free space below content — tapping focuses or starts typing
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(extraScrollSpaceDp.dp)
+                                .then(
+                                    if (!isDrawMode) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            val lastEditable = pageBlocks.lastOrNull {
+                                                it.type !in setOf("divider", "image", "image_slide", "sticky", "voice", "reminder", "timer", "checklist_card", "sticker") && !it.isSticker
+                                            }
+                                            if (lastEditable != null) {
+                                                val req = blockFocusRequesters[lastEditable.id]
+                                                if (req != null) {
+                                                    runCatching { req.requestFocus() }
+                                                    activeTypingBlockId = lastEditable.id
+                                                    keyboardController?.show()
+                                                } else {
+                                                    pendingFocusBlockId = lastEditable.id
+                                                }
+                                            } else {
+                                                val starter = NoteBlock(type = "paragraph", pageIndex = pageIdx)
+                                                mutate { n -> n.copy(blocks = n.blocks + starter) }
+                                                pendingFocusBlockId = starter.id
+                                            }
+                                        }
+                                    } else Modifier
+                                )
+                        )
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
                             contentAlignment = Alignment.Center
@@ -1692,12 +1864,17 @@ fun NoteEditorScreen(
                                 useWidthRefHeight = true
                             )
 
-                            // --- Direct On-Page Freehand Pressure-Sensitive Drawing Canvas (sticks 1:1 on infinite scroll!) ---
+                            // --- Direct On-Page Freehand Pressure-Sensitive Drawing Canvas (zero-lag live path + offscreen only when eraser used!) ---
+                            val hasEraserStroke = remember(pageStrokes) { pageStrokes.any { it.tip == "eraser" } }
+                            val needsOffscreen = hasEraserStroke || (isDrawMode && brushTip == "eraser")
                             Canvas(
                                 modifier = Modifier
                                     .matchParentSize()
                                     .clipToBounds()
-                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                    .then(
+                                        if (needsOffscreen) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                        else Modifier
+                                    )
                                     .then(
                                         if (isDrawMode && brushTip != "lasso") Modifier.pointerInput(brushTip, brushSizePx, brushOpacity, eraserIntensity, brushColor, pageIdx) {
                                             detectDragGestures(
@@ -1747,41 +1924,58 @@ fun NoteEditorScreen(
                                     )
                             ) {
                                 val refH = (size.width * 1.6f).coerceAtLeast(1f)
-                                val allStrokes = pageStrokes + if (liveStrokePoints.size >= 2) {
-                                    listOf(
-                                        StrokeData(
-                                            colorHex = if (brushTip == "eraser") "#000000" else brushColor.toHexString(),
-                                            widthPx = brushSizePx.toDouble(),
-                                            tip = brushTip,
-                                            opacity = (if (brushTip == "eraser") eraserIntensity else brushOpacity).toDouble().coerceIn(0.1, 1.0),
-                                            pageIndex = pageIdx,
-                                            points = liveStrokePoints.toList()
-                                        )
-                                    )
-                                } else emptyList()
-
-                                allStrokes.forEach { stroke ->
-                                    if (stroke.points.size < 2) return@forEach
-                                    val isEraser = stroke.tip == "eraser"
-                                    val alpha = stroke.opacity.toFloat().coerceIn(0.1f, 1f)
-                                    val col = if (isEraser) Color.Black.copy(alpha = alpha)
-                                    else parseHexColor(stroke.colorHex, ink).copy(alpha = alpha)
+                                // Helper to render any stroke list with Magic Pen glow & zero unnecessary allocations
+                                fun drawStrokePoints(
+                                    tip: String,
+                                    col: Color,
+                                    alpha: Float,
+                                    baseW: Float,
+                                    points: List<StrokePoint>
+                                ) {
+                                    if (points.size < 2) return
+                                    val isEraser = tip == "eraser"
                                     val blend = if (isEraser) BlendMode.DstOut else BlendMode.SrcOver
-                                    val baseW = stroke.widthPx.toFloat().coerceAtLeast(1.5f)
-                                    val tipMult = when (stroke.tip) {
+                                    val tipMult = when (tip) {
                                         "fineliner" -> 0.55f
                                         "color_pencil" -> 1.15f
                                         "crayon" -> 1.95f
                                         "marker" -> 1.85f
                                         "calligraphy" -> 2.1f
                                         "highlighter" -> 3.0f
+                                        "magic_pen" -> 1.35f
                                         "eraser" -> 3.4f
                                         else -> 1.0f
                                     }
-
                                     when {
-                                        stroke.tip == "spray" -> {
-                                            stroke.points.forEachIndexed { idx, pt ->
+                                        tip == "magic_pen" -> {
+                                            val glowPath = Path()
+                                            points.forEachIndexed { idx, pt ->
+                                                val x = (pt.x * size.width).toFloat()
+                                                val y = (pt.y * refH).toFloat()
+                                                if (idx == 0) glowPath.moveTo(x, y) else {
+                                                    val prev = points[idx - 1]
+                                                    glowPath.quadraticTo(
+                                                        (prev.x * size.width).toFloat(),
+                                                        (prev.y * refH).toFloat(),
+                                                        (x + (prev.x * size.width).toFloat()) / 2f,
+                                                        (y + (prev.y * refH).toFloat()) / 2f
+                                                    )
+                                                }
+                                            }
+                                            // Outer luminous violet/pink aura + crisp inner starlight core
+                                            drawPath(glowPath, color = Color(0xFFA855F7).copy(alpha = alpha * 0.28f), style = Stroke(width = baseW * 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                            drawPath(glowPath, color = Color(0xFFFDE047).copy(alpha = alpha * 0.52f), style = Stroke(width = baseW * 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                            drawPath(glowPath, color = col.copy(alpha = alpha), style = Stroke(width = baseW * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                            points.forEachIndexed { idx, pt ->
+                                                if (idx % 5 == 0) {
+                                                    val cx = (pt.x * size.width).toFloat()
+                                                    val cy = (pt.y * refH).toFloat()
+                                                    drawCircle(Color.White.copy(alpha = alpha * 0.85f), radius = (baseW * 0.35f).coerceIn(2f, 6f), center = Offset(cx, cy))
+                                                }
+                                            }
+                                        }
+                                        tip == "spray" -> {
+                                            points.forEachIndexed { idx, pt ->
                                                 val cx = (pt.x * size.width).toFloat()
                                                 val cy = (pt.y * refH).toFloat()
                                                 val spread = baseW * 2.4f
@@ -1797,23 +1991,19 @@ fun NoteEditorScreen(
                                                 }
                                             }
                                         }
-                                        stroke.tip.startsWith("stamp_") -> {
+                                        tip.startsWith("stamp_") -> {
                                             var lastDrawnX = -999f
                                             var lastDrawnY = -999f
                                             val stampSize = (baseW * 2.6f).coerceIn(12f, 46f)
                                             val minGap = stampSize * 1.15f
-                                            val confettiPalette = listOf(
-                                                Color(0xFFF87171), Color(0xFFFACC15), Color(0xFF60A5FA),
-                                                Color(0xFF34D399), Color(0xFFA78BFA)
-                                            )
-                                            stroke.points.forEachIndexed { idx, pt ->
+                                            val confettiPalette = listOf(Color(0xFFF87171), Color(0xFFFACC15), Color(0xFF60A5FA), Color(0xFF34D399), Color(0xFFA78BFA))
+                                            points.forEachIndexed { idx, pt ->
                                                 val x = (pt.x * size.width).toFloat()
                                                 val y = (pt.y * refH).toFloat()
                                                 if (hypot(x - lastDrawnX, y - lastDrawnY) >= minGap) {
-                                                    lastDrawnX = x
-                                                    lastDrawnY = y
+                                                    lastDrawnX = x; lastDrawnY = y
                                                     val r = stampSize * 0.5f
-                                                    when (stroke.tip) {
+                                                    when (tip) {
                                                         "stamp_stars" -> {
                                                             val star = Path()
                                                             for (i in 0 until 10) {
@@ -1851,18 +2041,15 @@ fun NoteEditorScreen(
                                                             }
                                                             drawCircle(Color.White.copy(alpha = alpha), r * 0.22f, Offset(x, y))
                                                         }
-                                                        else -> {
-                                                            val c = confettiPalette[idx % confettiPalette.size].copy(alpha = alpha)
-                                                            drawCircle(color = c, radius = r * 0.72f, center = Offset(x, y))
-                                                        }
+                                                        else -> drawCircle(confettiPalette[idx % confettiPalette.size].copy(alpha = alpha), radius = r * 0.72f, center = Offset(x, y))
                                                     }
                                                 }
                                             }
                                         }
-                                        stroke.tip == "fountain" || stroke.tip == "pen" -> {
-                                            for (i in 1 until stroke.points.size) {
-                                                val p0 = stroke.points[i - 1]
-                                                val p1 = stroke.points[i]
+                                        tip == "fountain" || tip == "pen" -> {
+                                            for (i in 1 until points.size) {
+                                                val p0 = points[i - 1]
+                                                val p1 = points[i]
                                                 val pressureW = baseW * tipMult * ((p0.p + p1.p) * 0.5).toFloat().coerceIn(0.4f, 1.35f)
                                                 drawLine(
                                                     color = col,
@@ -1876,11 +2063,11 @@ fun NoteEditorScreen(
                                         }
                                         else -> {
                                             val path = Path()
-                                            stroke.points.forEachIndexed { idx, pt ->
+                                            points.forEachIndexed { idx, pt ->
                                                 val x = (pt.x * size.width).toFloat()
                                                 val y = (pt.y * refH).toFloat()
                                                 if (idx == 0) path.moveTo(x, y) else {
-                                                    val prev = stroke.points[idx - 1]
+                                                    val prev = points[idx - 1]
                                                     path.quadraticTo(
                                                         (prev.x * size.width).toFloat(),
                                                         (prev.y * refH).toFloat(),
@@ -1892,17 +2079,54 @@ fun NoteEditorScreen(
                                             drawPath(
                                                 path = path,
                                                 color = col,
-                                                style = Stroke(
-                                                    width = baseW * tipMult,
-                                                    cap = if (stroke.tip == "calligraphy") StrokeCap.Square else StrokeCap.Round,
-                                                    join = StrokeJoin.Round
-                                                ),
+                                                style = Stroke(width = baseW * tipMult, cap = if (tip == "calligraphy") StrokeCap.Square else StrokeCap.Round, join = StrokeJoin.Round),
                                                 blendMode = blend
                                             )
                                         }
                                     }
                                 }
+                                pageStrokes.forEach { stroke ->
+                                    if (stroke.points.size < 2) return@forEach
+                                    val isEraser = stroke.tip == "eraser"
+                                    val alpha = stroke.opacity.toFloat().coerceIn(0.1f, 1f)
+                                    val col = if (isEraser) Color.Black.copy(alpha = alpha) else parseHexColor(stroke.colorHex, ink).copy(alpha = alpha)
+                                    drawStrokePoints(stroke.tip, col, alpha, stroke.widthPx.toFloat().coerceAtLeast(1.5f), stroke.points)
+                                }
+                                // Draw active stroke directly with ZERO list copying on drag frames!
+                                if (liveStrokePoints.size >= 2) {
+                                    val isEraser = brushTip == "eraser"
+                                    val alpha = (if (isEraser) eraserIntensity else brushOpacity).coerceIn(0.1f, 1f)
+                                    val col = if (isEraser) Color.Black.copy(alpha = alpha) else brushColor.copy(alpha = alpha)
+                                    drawStrokePoints(brushTip, col, alpha, brushSizePx.coerceAtLeast(1.5f), liveStrokePoints)
+                                }
                             }
+
+                            // --- Free-Floating Die-Cut Peel-and-Stick Stickers Layer (WhatsApp / IRL style!) ---
+                            // Placed inside the scrollable page Box so stickers float anywhere and scroll with paper.
+                            FloatingStickerOverlayLayer(
+                                stickers = pageStickers,
+                                newlyAddedStickerId = newlyAddedStickerId,
+                                onClearNewlyAdded = { newlyAddedStickerId = null },
+                                onUpdateSticker = { updated ->
+                                    mutate { n ->
+                                        n.copy(blocks = n.blocks.map { if (it.id == updated.id) updated else it })
+                                    }
+                                },
+                                onBringToFront = { id ->
+                                    mutate { n ->
+                                        val target = n.blocks.firstOrNull { it.id == id } ?: return@mutate n
+                                        n.copy(blocks = n.blocks.filterNot { it.id == id } + target)
+                                    }
+                                },
+                                onDeleteSticker = { id ->
+                                    mutate { n ->
+                                        n.copy(blocks = n.blocks.filterNot { it.id == id })
+                                    }
+                                },
+                                onEditPhotoSticker = { ref -> cropTargetRef = ref },
+                                interactive = !isDrawMode,
+                                modifier = Modifier.matchParentSize()
+                            )
                         }
                     }
 
@@ -2308,24 +2532,33 @@ fun NoteEditorScreen(
                                         iconAnimStyle = IconAnimStyle.BOUNCE,
                                         testTag = "editor_checklist_button"
                                     )
-                                    if (useBuiltinKeyboard) {
-                                        CircleIconActionButton(
-                                            icon = Icons.Rounded.Keyboard,
-                                            contentDescription = "Toggle built-in keyboard",
-                                            onClick = {
-                                                haptics.tap()
-                                                if (!showBuiltinKeyboard) keyboardController?.hide()
-                                                showBuiltinKeyboard = !showBuiltinKeyboard
-                                            },
-                                            containerColor = if (showBuiltinKeyboard) SolarYellow else Color(0xFF26262C),
-                                            iconColor = if (showBuiltinKeyboard) Color(0xFF141416) else Color.White,
-                                            borderColor = Color.Transparent,
-                                            visualSize = 40.dp,
-                                            iconSize = 19.dp,
-                                            iconAnimStyle = IconAnimStyle.BOUNCE,
-                                            testTag = "editor_builtin_keyboard_toggle"
-                                        )
-                                    }
+                                    // Separate Stickers Menu button (Emoji stickers + AI die-cut sticker creator)
+                                    CircleIconActionButton(
+                                        icon = Icons.Rounded.EmojiEmotions,
+                                        contentDescription = "Open Stickers menu",
+                                        onClick = {
+                                            haptics.tap()
+                                            showStickersSheet = true
+                                        },
+                                        containerColor = Color(0xFF26262C),
+                                        iconColor = SolarYellow,
+                                        borderColor = Color.Transparent,
+                                        visualSize = 40.dp,
+                                        iconSize = 19.dp,
+                                        iconAnimStyle = IconAnimStyle.BOUNCE,
+                                        testTag = "editor_stickers_button"
+                                    )
+                                    // Neko mini cat AI editor button
+                                    NekoCatButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            val fallbackBlock = draft.blocks.firstOrNull { it.id == (focusedHighlightBlockId ?: activeTypingBlockId) }
+                                                ?: draft.blocks.lastOrNull { it.text.isNotBlank() }
+                                            nekoTargetBlockId = fallbackBlock?.id
+                                            nekoInitialText = fallbackBlock?.text ?: draft.title
+                                            showNekoSheet = true
+                                        }
+                                    )
                                 }
 
                                 Spacer(Modifier.width(6.dp))
@@ -2702,62 +2935,6 @@ fun NoteEditorScreen(
                     }
                 }
 
-                // Built-in In-App Keyboard (shown only when user enables it in Settings & taps toggle)
-                AnimatedVisibility(visible = useBuiltinKeyboard && showBuiltinKeyboard && !isDrawMode) {
-                    BentokiBuiltinKeyboard(
-                        isDark = useEasloTestMode || isDarkPage,
-                        onInsertText = { ch ->
-                            val targetId = activeTypingBlockId ?: draft.blocks.lastOrNull { it.type !in setOf("divider", "image", "image_slide", "sticky", "voice", "reminder", "timer", "checklist_card") }?.id
-                            if (targetId != null) {
-                                mutate { n ->
-                                    n.copy(blocks = n.blocks.map {
-                                        if (it.id == targetId) it.copy(text = it.text + ch) else it
-                                    })
-                                }
-                            } else {
-                                val newBlock = NoteBlock(
-                                    type = "paragraph",
-                                    text = ch,
-                                    fontStyle = activeFontStyle,
-                                    fontSize = activeFontSize,
-                                    bold = activeBold,
-                                    italic = activeItalic,
-                                    underline = activeUnderline,
-                                    strikethrough = activeStrikethrough,
-                                    pageIndex = pagerState.currentPage
-                                )
-                                activeTypingBlockId = newBlock.id
-                                mutate { n -> n.copy(blocks = n.blocks + newBlock) }
-                            }
-                        },
-                        onBackspace = {
-                            val targetId = activeTypingBlockId ?: draft.blocks.lastOrNull { it.type !in setOf("divider", "image", "image_slide", "sticky", "voice", "reminder", "timer", "checklist_card") }?.id
-                            if (targetId != null) {
-                                mutate { n ->
-                                    n.copy(blocks = n.blocks.map {
-                                        if (it.id == targetId && it.text.isNotEmpty()) it.copy(text = it.text.dropLast(1)) else it
-                                    })
-                                }
-                            }
-                        },
-                        onEnter = {
-                            val targetId = activeTypingBlockId ?: draft.blocks.lastOrNull { it.type !in setOf("divider", "image", "image_slide", "sticky", "voice", "reminder", "timer", "checklist_card") }?.id
-                            if (targetId != null) {
-                                mutate { n ->
-                                    n.copy(blocks = n.blocks.map {
-                                        if (it.id == targetId) it.copy(text = it.text + "\n") else it
-                                    })
-                                }
-                            }
-                        },
-                        onSwitchToSystemKeyboard = {
-                            showBuiltinKeyboard = false
-                            onToggleBuiltinKeyboard(false)
-                            keyboardController?.show()
-                        },
-                        onDismiss = { showBuiltinKeyboard = false }
-                    )
-                }
             }
         }
 
@@ -2813,7 +2990,101 @@ fun NoteEditorScreen(
                     )
                 }
             },
+            onCroppedWithMeta = { newPath, scale, rotDeg, tiltX, tiltY, opacity, edgePx, peeled, isSticker ->
+                val old = activeCropRef
+                cropTargetRef = null
+                var promotedStickerId: String? = null
+                mutate { n ->
+                    val existingStickersCount = n.blocks.count { it.isSticker || it.type == "sticker" }
+                    n.copy(
+                        coverImageRef = if (n.coverImageRef == old) newPath else n.coverImageRef,
+                        blocks = n.blocks.map { b ->
+                            if (old in b.imageRefs) {
+                                if (isSticker) promotedStickerId = b.id
+                                val shouldInitPos = isSticker && b.posX == 0.0 && b.posY == 0.0
+                                b.copy(
+                                    type = if (isSticker) "sticker" else b.type,
+                                    imageRefs = b.imageRefs.map { if (it == old) newPath else it },
+                                    imageScale = scale.toDouble(),
+                                    imageRotationDeg = rotDeg.toDouble(),
+                                    imageTiltX = tiltX.toDouble(),
+                                    imageTiltY = tiltY.toDouble(),
+                                    stickerOpacity = opacity.toDouble(),
+                                    stickerEdgePx = if (isSticker && edgePx < 1f) 5.0 else edgePx.toDouble(),
+                                    stickerPeeled = peeled,
+                                    isSticker = isSticker,
+                                    posX = if (shouldInitPos) (90 + (existingStickersCount % 3) * 44).toDouble() else b.posX,
+                                    posY = if (shouldInitPos) (160 + (existingStickersCount % 4) * 52).toDouble() else b.posY
+                                )
+                            } else b
+                        }
+                    )
+                }
+                if (promotedStickerId != null) {
+                    newlyAddedStickerId = promotedStickerId
+                }
+            },
             onDismiss = { cropTargetRef = null }
+        )
+    }
+
+    if (showStickersSheet) {
+        StickersMenuSheet(
+            onSelectEmojiSticker = { emoji, edgePx, opacity, peeled ->
+                haptics.tap()
+                val existingCount = draft.blocks.count { it.isSticker || it.type == "sticker" }
+                val newSticker = NoteBlock(
+                    type = "sticker",
+                    text = "",
+                    isSticker = true,
+                    stickerEmoji = emoji,
+                    stickerEdgePx = edgePx.toDouble(),
+                    stickerOpacity = opacity.toDouble(),
+                    stickerPeeled = peeled,
+                    stickyColorHex = "#00FFFFFF",
+                    imageScale = 1.0,
+                    imageRotationDeg = (-10..10).random().toDouble(),
+                    stickyRotation = (-10..10).random().toDouble(),
+                    posX = (85 + (existingCount % 3) * 54).toDouble(),
+                    posY = (145 + (existingCount % 4) * 58).toDouble(),
+                    pageIndex = pagerState.currentPage
+                )
+                newlyAddedStickerId = newSticker.id
+                mutate { n ->
+                    n.copy(blocks = n.blocks + newSticker)
+                }
+            },
+            onCreateCutoutSticker = {
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onDismiss = { showStickersSheet = false }
+        )
+    }
+
+    if (showNekoSheet) {
+        NekoAiEditSheet(
+            initialSelectedText = nekoInitialText,
+            aiRepository = aiRepository,
+            onApplyReplacement = { replacement ->
+                val targetId = nekoTargetBlockId
+                if (targetId == "__title__") {
+                    mutate { it.copy(title = replacement.take(200)) }
+                } else if (targetId != null) {
+                    mutate { n ->
+                        n.copy(blocks = n.blocks.map {
+                            if (it.id == targetId) it.copy(text = replacement, fontSpans = emptyList()) else it
+                        })
+                    }
+                } else {
+                    mutate { n -> n.copy(blocks = n.blocks + NoteBlock(type = "paragraph", text = replacement, pageIndex = pagerState.currentPage)) }
+                }
+            },
+            onInsertBelow = { text ->
+                mutate { n ->
+                    n.copy(blocks = n.blocks + NoteBlock(type = "paragraph", text = text, pageIndex = pagerState.currentPage))
+                }
+            },
+            onDismiss = { showNekoSheet = false }
         )
     }
 

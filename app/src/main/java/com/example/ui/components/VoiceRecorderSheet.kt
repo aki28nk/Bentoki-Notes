@@ -127,7 +127,7 @@ private fun speechErrorMessage(error: Int): String = when (error) {
 fun VoiceRecorderSheet(
     aiAnalysis: VoiceAiAnalysis?,
     isAiBusy: Boolean,
-    onAnalyzeWithAi: (String) -> Unit,
+    onAnalyzeWithAi: (String, Boolean) -> Unit,
     onBuildNoteWithAi: (String) -> Unit = {},
     onSaveVoiceNote: (
         transcript: String,
@@ -159,8 +159,9 @@ fun VoiceRecorderSheet(
     var liveRms by remember { mutableFloatStateOf(0.08f) }
     var phase by remember { mutableFloatStateOf(0f) }
 
-    var selectedLanguage by remember { mutableStateOf(VoiceLanguages.byCode("en-US")) }
+    var selectedLanguage by remember { mutableStateOf(VoiceLanguages.byCode("auto")) }
     var showLanguagePicker by remember { mutableStateOf(false) }
+    var showOutputLangPopup by remember { mutableStateOf(false) }
     var recordedAudioPath by remember { mutableStateOf("") }
     var isPreviewPlaying by remember { mutableStateOf(false) }
 
@@ -870,6 +871,13 @@ fun VoiceRecorderSheet(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${aiAnalysis.emoji} ${aiAnalysis.title}", style = MaterialTheme.typography.titleMedium, color = SageGreen)
+                        if (aiAnalysis.detectedLanguage.isNotBlank() && aiAnalysis.detectedLanguage != "Auto") {
+                            Text(
+                                "Detected language: ${aiAnalysis.detectedLanguage}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarYellow
+                            )
+                        }
                         Text(aiAnalysis.summary, style = MaterialTheme.typography.bodyMedium, color = WarmCream)
                         if (aiAnalysis.actionItems.isNotEmpty()) {
                             Text(
@@ -915,7 +923,7 @@ fun VoiceRecorderSheet(
                 Surface(
                     onClick = {
                         haptics.tap()
-                        onAnalyzeWithAi(combinedTranscript.trim())
+                        showOutputLangPopup = true
                     },
                     enabled = combinedTranscript.isNotBlank() && !isAiBusy,
                     modifier = Modifier.weight(1f).height(48.dp).testTag("voice_ai_summarize_button"),
@@ -978,6 +986,21 @@ fun VoiceRecorderSheet(
                 haptics.tick()
             },
             onDismiss = { showLanguagePicker = false }
+        )
+    }
+
+    if (showOutputLangPopup) {
+        VoiceLanguageOutputDialog(
+            detectedLanguageHint = aiAnalysis?.detectedLanguage ?: selectedLanguage.name,
+            onChooseOriginal = {
+                showOutputLangPopup = false
+                onAnalyzeWithAi(combinedTranscript.trim(), false)
+            },
+            onChooseEnglish = {
+                showOutputLangPopup = false
+                onAnalyzeWithAi(combinedTranscript.trim(), true)
+            },
+            onDismiss = { showOutputLangPopup = false }
         )
     }
 }

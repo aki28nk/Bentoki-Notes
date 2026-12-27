@@ -3,8 +3,6 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.NewReleases
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
@@ -63,6 +61,7 @@ import com.example.util.LocalHaptics
 @Composable
 fun InAppUpdateDialog(
     updateInfo: AppUpdateInfo,
+    onOpenSettings: () -> Unit = {},
     onSkipVersion: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -70,16 +69,6 @@ fun InAppUpdateDialog(
     val haptics = LocalHaptics.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var copied by remember { mutableStateOf(false) }
-
-    val openReleasePage = {
-        haptics.tap()
-        runCatching {
-            val uri = Uri.parse(updateInfo.downloadPageUrl)
-            if (uri.scheme == "https") {
-                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-            }
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -227,16 +216,17 @@ fun InAppUpdateDialog(
                     modifier = Modifier.size(16.dp).padding(top = 2.dp)
                 )
                 Text(
-                    text = "For Android security and Play policy rules, downloading and installing finishes on the official HTTPS GitHub release page.",
+                    text = "This update was pushed directly inside Bentoki Notes. Open Settings → Updates to review details or share the app package from this phone.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF9C9CA8)
                 )
             }
 
-            // Primary action: Open official HTTPS release page
+            // Primary action: Open Settings → Updates right inside the phone app
             Button(
                 onClick = {
-                    openReleasePage()
+                    haptics.tap()
+                    onOpenSettings()
                     onDismiss()
                 },
                 shape = CircleShape,
@@ -249,9 +239,9 @@ fun InAppUpdateDialog(
                     .height(50.dp)
                     .testTag("in_app_update_open_button")
             ) {
-                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Download & Update v${updateInfo.latestVersion}", fontWeight = FontWeight.Bold)
+                Text("Open Updates in Settings", fontWeight = FontWeight.Bold)
             }
 
             // Secondary actions
@@ -262,7 +252,8 @@ fun InAppUpdateDialog(
                 OutlinedButton(
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Notes Update", updateInfo.downloadPageUrl))
+                        val clipBody = "Bentoki Notes v${updateInfo.latestVersion}\n${updateInfo.releaseNotes}"
+                        cm?.setPrimaryClip(ClipData.newPlainText("Bentoki Notes Update", clipBody))
                         copied = true
                         haptics.success()
                     },
@@ -280,7 +271,7 @@ fun InAppUpdateDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (copied) "Copied" else "Copy Link", color = WarmCream)
+                    Text(if (copied) "Copied" else "Copy Notes", color = WarmCream)
                 }
 
                 OutlinedButton(

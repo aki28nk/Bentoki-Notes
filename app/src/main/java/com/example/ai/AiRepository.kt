@@ -16,10 +16,12 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -49,7 +51,8 @@ data class VoiceAiAnalysis(
     val summary: String,
     val actionItems: List<String>,
     val categoryName: String,
-    val emoji: String
+    val emoji: String,
+    val detectedLanguage: String = "Auto"
 )
 
 data class BuiltReminderDraft(
@@ -143,7 +146,8 @@ class AiRepository {
                 description = "Extracted to-do items if any"
             ),
             "categoryName" to Schema.string(description = "Suggested 1-2 word category"),
-            "emoji" to Schema.string(description = "Single emoji matching the topic")
+            "emoji" to Schema.string(description = "Single emoji matching the topic"),
+            "detectedLanguage" to Schema.string(description = "Detected spoken language name, e.g. English, Tamil, Japanese, Spanish")
         )
     )
 
@@ -254,6 +258,11 @@ class AiRepository {
         return false
     }
 
+    private fun isAppCheckOr403Error(e: Exception): Boolean {
+        val raw = (e.localizedMessage ?: e.message ?: "").lowercase()
+        return "app check" in raw || "403" in raw || "attestation" in raw || "forbidden" in raw
+    }
+
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
@@ -263,12 +272,24 @@ class AiRepository {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out; failing over to flash-lite", e)
+            Log.w(TAG, "Primary model timed out; failing over to fallback", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isAppCheckOr403Error(e)) {
+                Log.w(TAG, "403/App Check error on primary; attempting forced token refresh and retry")
+                try {
+                    FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+                    return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (retryErr: Exception) {
+                    Log.w(TAG, "Retry after App Check refresh failed", retryErr)
+                    throw retryErr
+                }
+            }
             if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary model transient error; failing over to flash-lite", e)
+            Log.w(TAG, "Primary model transient error; failing over to fallback", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
@@ -357,11 +378,21 @@ class AiRepository {
         Result.failure(e)
     }
 
-    suspend fun analyzeVoiceTranscript(transcript: String): Result<VoiceAiAnalysis> = try {
+    suspend fun analyzeVoiceTranscript(
+        transcript: String,
+        outputInEnglish: Boolean = false
+    ): Result<VoiceAiAnalysis> = try {
+        ensureFirebaseReady()
         require(transcript.isNotBlank()) { "Transcript is empty" }
+        val langRule = if (outputInEnglish) {
+            "Automatically detect the spoken input language, report it in detectedLanguage, and write the title, summary, actionItems, and categoryName translated naturally into English."
+        } else {
+            "Automatically detect the spoken input language, report it in detectedLanguage, and write the title, summary, actionItems, and categoryName in THAT exact same original spoken language."
+        }
         val prompt = """
-            Analyze this live voice note transcript. Generate a short title, a clear summary,
-            extract any actionable to-do items, and suggest a category with one emoji.
+            Analyze this multilingual voice note transcript.
+            $langRule
+            Generate a short title, a clear 1-2 sentence summary, extract any actionable to-do items, and suggest a category with one emoji.
             Transcript: ${transcript.take(6000)}
         """.trimIndent()
 
@@ -387,7 +418,8 @@ class AiRepository {
                 summary = obj.optString("summary", transcript.take(180)).take(500),
                 actionItems = actions,
                 categoryName = obj.optString("categoryName", "Voice").take(32),
-                emoji = obj.optString("emoji", "🎙️").take(8)
+                emoji = obj.optString("emoji", "🎙️").take(8),
+                detectedLanguage = obj.optString("detectedLanguage", "Auto").take(40)
             )
         )
     } catch (e: TimeoutCancellationException) {
@@ -397,7 +429,70 @@ class AiRepository {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "Voice AI failed", e)
-        Result.failure(e)
+        Result.failure(friendlyAiError(e, "Voice AI"))
+    }
+
+    suspend fun detectLanguage(text: String): Result<String> = try {
+        ensureFirebaseReady()
+        val clean = text.trim()
+        if (clean.isBlank()) return Result.success("English")
+        val prompt = """
+            Identify the primary language of this text in 1-2 words only (e.g. English, Tamil, Japanese, German, Spanish, Hindi). No punctuation.
+            Text: ${clean.take(500)}
+        """.trimIndent()
+        val out = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { sb.append(it.text.orEmpty()) }
+            sb.toString().trim().take(30)
+        }
+        Result.success(out.ifBlank { "Auto" })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(friendlyAiError(e, "Language Detection"))
+    }
+
+    suspend fun editSelectionWithNeko(
+        selectedText: String,
+        instruction: String,
+        onPartial: ((String) -> Unit)? = null
+    ): Result<String> = try {
+        ensureFirebaseReady()
+        val cleanText = selectedText.trim()
+        val cleanInst = instruction.trim()
+        require(cleanText.isNotEmpty()) { "Select some text for Neko to edit." }
+        require(cleanInst.isNotEmpty()) { "Tell Neko how to edit this text." }
+        val prompt = """
+            You are Neko, a clever mini cat writing assistant inside Bentoki Notes.
+            Follow the user's editing instruction on the provided note excerpt.
+            Preserve the original language unless the instruction asks to translate.
+            Output ONLY the edited text itself with zero preamble, quotes, or commentary.
+
+            Instruction: ${cleanInst.take(600)}
+            Selected text:
+            ${cleanText.take(5000)}
+        """.trimIndent()
+        val result = runWithFallback(primaryTextModel, fallbackTextModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                currentCoroutineContext().ensureActive()
+                val piece = chunk.text
+                if (!piece.isNullOrEmpty()) {
+                    sb.append(piece)
+                    onPartial?.invoke(sb.toString())
+                }
+            }
+            sb.toString().trim()
+        }
+        if (result.isNotBlank()) Result.success(result)
+        else Result.failure(IllegalStateException("Neko returned an empty edit. Please try again."))
+    } catch (e: TimeoutCancellationException) {
+        Result.failure(Exception("Neko took too long to respond. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Neko edit failed", e)
+        Result.failure(friendlyAiError(e, "Neko AI"))
     }
 
     suspend fun translateText(text: String, targetLanguageName: String): Result<String> = try {
@@ -621,16 +716,28 @@ class AiRepository {
      */
     suspend fun generateGeminiCutout(
         inputBitmap: android.graphics.Bitmap,
-        stylePrompt: String = "Cleanly isolate the main foreground subject from this photo, completely remove the background, and place the subject centered on a solid pure flat #FFFFFF white background with crisp sharp edges suitable for a die-cut sticker."
+        stylePrompt: String = "Perform precision studio foreground subject segmentation. Keep 100% of the main subject intact including hair, fine edges, transparent/delicate details, and exact original colors. Completely erase the entire background, shadows, floor, and clutter, placing only the clean isolated subject centered with generous breathing room on a perfectly flat uniform solid #FFFFFF pure white background. Zero artifacts, zero halo, zero border, zero drop shadow, crisp die-cut sticker ready edges."
     ): Result<android.graphics.Bitmap> = try {
         ensureFirebaseReady()
         val resultBitmap = withTimeout(60_000L) {
-            val response = cutoutImageModel.generateContent(
-                content {
-                    image(inputBitmap)
-                    text(stylePrompt)
-                }
-            )
+            val response = try {
+                cutoutImageModel.generateContent(
+                    content {
+                        image(inputBitmap)
+                        text(stylePrompt)
+                    }
+                )
+            } catch (e: Exception) {
+                if (isAppCheckOr403Error(e)) {
+                    FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+                    cutoutImageModel.generateContent(
+                        content {
+                            image(inputBitmap)
+                            text(stylePrompt)
+                        }
+                    )
+                } else throw e
+            }
             response.candidates.firstOrNull()
                 ?.content?.parts?.filterIsInstance<com.google.firebase.ai.type.ImagePart>()
                 ?.firstOrNull()?.image
@@ -638,7 +745,7 @@ class AiRepository {
         if (resultBitmap != null) {
             Result.success(resultBitmap)
         } else {
-            Result.failure(IllegalStateException("No cutout image was returned by Gemini."))
+            Result.failure(IllegalStateException("No cutout image was returned by Nano Banana."))
         }
     } catch (e: TimeoutCancellationException) {
         Result.failure(Exception("AI cutout timed out after 60 seconds."))

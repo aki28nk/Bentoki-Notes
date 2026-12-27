@@ -29,7 +29,11 @@ data class AppPreferences(
     val autoCheckUpdates: Boolean = true,
     val skippedUpdateVersion: String = "",
     val appFont: String = "jakarta",
-    val useBuiltinKeyboard: Boolean = false,
+    val noteSortOrder: String = "newest", // newest, oldest
+    val developerModeEnabled: Boolean = false,
+    val customFontStrokesJson: String = "",
+    val coverHeightsJson: String = "",
+    val manualNoteOrderJson: String = "",
     val aiChatHistoryJson: String = ""
 )
 
@@ -51,7 +55,11 @@ class MoonshipPreferences(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
         val APP_FONT = stringPreferencesKey("app_font")
-        val USE_BUILTIN_KEYBOARD = booleanPreferencesKey("use_builtin_keyboard")
+        val NOTE_SORT_ORDER = stringPreferencesKey("note_sort_order")
+        val DEVELOPER_MODE = booleanPreferencesKey("developer_mode_enabled")
+        val CUSTOM_FONT_STROKES_JSON = stringPreferencesKey("custom_font_strokes_json")
+        val COVER_HEIGHTS_JSON = stringPreferencesKey("cover_heights_json")
+        val MANUAL_NOTE_ORDER_JSON = stringPreferencesKey("manual_note_order_json")
         val AI_CHAT_HISTORY_JSON = stringPreferencesKey("ai_chat_history_json")
     }
 
@@ -73,7 +81,11 @@ class MoonshipPreferences(private val context: Context) {
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: "",
             appFont = prefs[Keys.APP_FONT] ?: "jakarta",
-            useBuiltinKeyboard = prefs[Keys.USE_BUILTIN_KEYBOARD] ?: false,
+            noteSortOrder = prefs[Keys.NOTE_SORT_ORDER] ?: "newest",
+            developerModeEnabled = prefs[Keys.DEVELOPER_MODE] ?: false,
+            customFontStrokesJson = prefs[Keys.CUSTOM_FONT_STROKES_JSON] ?: "",
+            coverHeightsJson = prefs[Keys.COVER_HEIGHTS_JSON] ?: "",
+            manualNoteOrderJson = prefs[Keys.MANUAL_NOTE_ORDER_JSON] ?: "",
             aiChatHistoryJson = prefs[Keys.AI_CHAT_HISTORY_JSON] ?: ""
         )
     }
@@ -127,8 +139,25 @@ class MoonshipPreferences(private val context: Context) {
         return assigned
     }
 
-    suspend fun setUseBuiltinKeyboard(enabled: Boolean) {
-        context.moonshipDataStore.edit { it[Keys.USE_BUILTIN_KEYBOARD] = enabled }
+    suspend fun setNoteSortOrder(order: String) {
+        val safe = if (order in setOf("newest", "oldest", "manual")) order else "newest"
+        context.moonshipDataStore.edit { it[Keys.NOTE_SORT_ORDER] = safe }
+    }
+
+    suspend fun setDeveloperModeEnabled(enabled: Boolean) {
+        context.moonshipDataStore.edit { it[Keys.DEVELOPER_MODE] = enabled }
+    }
+
+    suspend fun setCustomFontStrokesJson(json: String) {
+        context.moonshipDataStore.edit { it[Keys.CUSTOM_FONT_STROKES_JSON] = json }
+    }
+
+    suspend fun setCoverHeightsJson(json: String) {
+        context.moonshipDataStore.edit { it[Keys.COVER_HEIGHTS_JSON] = json }
+    }
+
+    suspend fun setManualNoteOrderJson(json: String) {
+        context.moonshipDataStore.edit { it[Keys.MANUAL_NOTE_ORDER_JSON] = json }
     }
 
     suspend fun setAiChatHistoryJson(json: String) {

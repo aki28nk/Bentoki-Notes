@@ -112,6 +112,7 @@ service cloud.firestore {
              isBoundedString(data.colorTheme, 4, 16) &&
              isOptionalString(data, 'emojiBadge', 16) &&
              isOptionalString(data, 'coverImageRef', 1024) &&
+             (!('customCoverHeightDp' in data) || data.customCoverHeightDp == null || (data.customCoverHeightDp is number && data.customCoverHeightDp >= 0 && data.customCoverHeightDp <= 520)) &&
              isOptionalString(data, 'aiSummary', 2000) &&
              (!('aiConfidence' in data) || data.aiConfidence == null || (data.aiConfidence is number && data.aiConfidence >= 0 && data.aiConfidence <= 1)) &&
              data.favorite is bool &&
@@ -216,7 +217,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'ownerId', 'memberUids', 'editorUids', 'viewerUids', 'collaboratorProfiles',
                          'parentCollectionId', 'categoryId', 'title', 'noteType', 'paperStyle', 'colorTheme',
-                         'emojiBadge', 'coverImageRef', 'aiSummary', 'aiConfidence',
+                         'emojiBadge', 'coverImageRef', 'customCoverHeightDp', 'aiSummary', 'aiConfidence',
                          'favorite', 'important', 'pinned', 'slidePagesEnabled', 'pageCount',
                          'blocks', 'checklistItems', 'strokes', 'shapes', 'shareToken',
                          'deletedAt', 'createdAt', 'updatedAt'
@@ -234,7 +235,7 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'memberUids', 'editorUids', 'viewerUids', 'collaboratorProfiles',
                             'parentCollectionId', 'categoryId', 'title', 'noteType', 'paperStyle', 'colorTheme',
-                            'emojiBadge', 'coverImageRef', 'aiSummary', 'aiConfidence',
+                            'emojiBadge', 'coverImageRef', 'customCoverHeightDp', 'aiSummary', 'aiConfidence',
                             'favorite', 'important', 'pinned', 'slidePagesEnabled', 'pageCount',
                             'blocks', 'checklistItems', 'strokes', 'shapes', 'shareToken',
                             'deletedAt', 'updatedAt'
@@ -243,10 +244,19 @@ service cloud.firestore {
                          // Collaborator editor update (cannot modify ownership, ACL lists, or delete)
                          ((request.auth.uid in existing().editorUids) &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'title', 'paperStyle', 'colorTheme', 'emojiBadge', 'coverImageRef',
+                            'title', 'paperStyle', 'colorTheme', 'emojiBadge', 'coverImageRef', 'customCoverHeightDp',
                             'aiSummary', 'aiConfidence', 'slidePagesEnabled', 'pageCount',
                             'blocks', 'checklistItems', 'strokes', 'shapes', 'updatedAt'
                           ]))
+                         ||
+                         // Non-owner collaborator leaving group (only removes self from member/role lists)
+                         (existing().ownerId != request.auth.uid &&
+                          (request.auth.uid in existing().memberUids) &&
+                          !(request.auth.uid in incoming().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'memberUids', 'editorUids', 'viewerUids', 'collaboratorProfiles'
+                          ]) &&
+                          incoming().memberUids.size() == existing().memberUids.size() - 1)
                        );
 
       allow delete: if isSignedIn() && isValidId(noteId) && existing().ownerId == request.auth.uid;
@@ -333,6 +343,26 @@ service cloud.firestore {
                                incoming().updatedBy == request.auth.uid &&
                                isValidTimestamp(incoming().updatedAt);
       allow delete: if isPrimaryOwner() && docId == 'whats_new';
+    }
+
+    // --- 8. Super Share (code-hashed transfer payloads for notes & folders) ---
+    match /super_shares/{codeHash} {
+      allow get: if isSignedIn() && codeHash.size() == 64 && codeHash.matches('^[a-f0-9]+$');
+      allow list: if isSignedIn() && resource.data.senderId == request.auth.uid;
+
+      allow create, update: if isSignedIn() &&
+                               codeHash.size() == 64 &&
+                               codeHash.matches('^[a-f0-9]+$') &&
+                               incoming().senderId == request.auth.uid &&
+                               incoming().keys().hasAll(['senderId', 'senderName', 'kind', 'title', 'payloadJson', 'createdAt']) &&
+                               incoming().keys().hasOnly(['senderId', 'senderName', 'kind', 'title', 'payloadJson', 'createdAt']) &&
+                               isBoundedString(incoming().senderName, 1, 60) &&
+                               incoming().kind in ['note', 'folder'] &&
+                               isBoundedString(incoming().title, 1, 120) &&
+                               isBoundedString(incoming().payloadJson, 2, 260000) &&
+                               isValidTimestamp(incoming().createdAt);
+
+      allow delete: if isSignedIn() && existing().senderId == request.auth.uid;
     }
   }
 }
