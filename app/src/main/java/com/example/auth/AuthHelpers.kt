@@ -62,11 +62,12 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 @SuppressLint("DiscouragedApi")
-private fun resolveDefaultWebClientId(context: Context): String? = try {
+private fun resolveDefaultWebClientId(context: Context): String = try {
     val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+    if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } ?: "823346729972-mmcuiculqf3es559tdv7vnad8lbj3bqk.apps.googleusercontent.com"
+    else "823346729972-mmcuiculqf3es559tdv7vnad8lbj3bqk.apps.googleusercontent.com"
 } catch (_: Exception) {
-    null
+    "823346729972-mmcuiculqf3es559tdv7vnad8lbj3bqk.apps.googleusercontent.com"
 }
 
 private fun ensureFirebaseApp(context: Context): Boolean = try {
