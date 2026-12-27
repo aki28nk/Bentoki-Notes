@@ -196,33 +196,84 @@ object UiSoundPlayer {
         soundScope.launch {
             try {
                 val sampleRate = 22050
-                val durationMs = 410
+                val durationMs = 640
                 val numSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(numSamples)
+                val f1 = BiquadFormant()
+                val f2 = BiquadFormant()
+                val f3 = BiquadFormant()
                 var phase = 0.0
+                var lpNoise = 0f
+                val raw = FloatArray(numSamples)
+                var maxAbs = 0.001f
+
                 for (i in 0 until numSamples) {
                     val t = i.toFloat() / numSamples
-                    // Melodic "mee-oww" formant contour: 460Hz -> 930Hz peak -> 490Hz glide
-                    val pitch = when {
-                        t < 0.28f -> {
-                            val u = t / 0.28f
-                            460f + 470f * sin(u * Math.PI * 0.5).toFloat()
-                        }
+                    // Real cat "Meee-aaa-owww" pitch inflection (~430 -> 790 -> 490 Hz) with vibrato
+                    val f0 = when {
+                        t < 0.16f -> 430f + (t / 0.16f) * 210f
+                        t < 0.42f -> 640f + sin(((t - 0.16f) / 0.26f) * Math.PI * 0.5).toFloat() * 155f
                         else -> {
-                            val u = (t - 0.28f) / 0.72f
-                            930f - 440f * (u * u * (3f - 2f * u))
+                            val u = (t - 0.42f) / 0.58f
+                            795f - 305f * (u * u * (3f - 2f * u))
                         }
-                    } + sin(2.0 * Math.PI * 6.5 * t).toFloat() * 14f
-                    val env = sin(Math.PI * (t / 0.08f).coerceAtMost(1f)).toFloat() *
-                        exp(-maxOf(0f, t - 0.22f) * 2.5f) *
-                        (1f - t * 0.25f)
-                    phase += (2.0 * Math.PI * pitch) / sampleRate
-                    val nasal = sin(phase) * 0.54 + sin(phase * 2.0) * 0.30 + sin(phase * 3.0) * 0.16
-                    val sample = nasal.toFloat() * env * 0.42f
-                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                    } + sin(2.0 * Math.PI * 6.2 * t).toFloat() * 13f
+
+                    phase += f0 / sampleRate
+                    val cyc = phase - kotlin.math.floor(phase)
+                    // Asymmetric glottal pulse (rich harmonic source similar to LF glottal model)
+                    val glottal = if (cyc < 0.72) {
+                        val u = cyc / 0.72
+                        sin(Math.PI * u).toFloat() * 0.85f + (0.5f - u.toFloat()) * 0.45f
+                    } else {
+                        -0.25f * sin(Math.PI * (cyc - 0.72) / 0.28).toFloat()
+                    }
+
+                    val breath = Random.nextFloat() * 2f - 1f
+                    lpNoise = lpNoise * 0.65f + breath * 0.35f
+                    val breathAmount = if (t < 0.14f) 0.16f else 0.05f
+                    val excitation = glottal + (breath - lpNoise) * breathAmount
+
+                    // Vowel articulation sweep: /m-i/ -> /a/ -> /o-u/
+                    val form1 = when {
+                        t < 0.16f -> 380f + (t / 0.16f) * 240f
+                        t < 0.48f -> 620f + ((t - 0.16f) / 0.32f) * 390f
+                        else -> 1010f - ((t - 0.48f) / 0.52f) * 530f
+                    }
+                    val form2 = when {
+                        t < 0.16f -> 1850f + (t / 0.16f) * 220f
+                        t < 0.48f -> 2070f - ((t - 0.16f) / 0.32f) * 720f
+                        else -> 1350f - ((t - 0.48f) / 0.52f) * 440f
+                    }
+                    val form3 = 2850f - t * 320f
+
+                    if (i % 16 == 0) {
+                        f1.configureBandpass(form1, 6.2f, sampleRate.toFloat())
+                        f2.configureBandpass(form2, 8.0f, sampleRate.toFloat())
+                        f3.configureBandpass(form3, 10.5f, sampleRate.toFloat())
+                    }
+
+                    val filtered = f1.process(excitation) * 0.90f +
+                        f2.process(excitation) * 0.56f +
+                        f3.process(excitation) * 0.24f +
+                        excitation * 0.10f
+
+                    val attack = (t / 0.07f).coerceIn(0f, 1f)
+                    val release = ((1f - t) / 0.22f).coerceIn(0f, 1f)
+                    val env = sin(attack * Math.PI * 0.5).toFloat() *
+                        sin(release * Math.PI * 0.5).toFloat() *
+                        (1f - 0.18f * maxOf(0f, t - 0.45f))
+                    val s = filtered * env
+                    raw[i] = s
+                    val a = kotlin.math.abs(s)
+                    if (a > maxAbs) maxAbs = a
+                }
+                val norm = 0.84f / maxAbs
+                for (i in 0 until numSamples) {
+                    pcm[i] = (raw[i] * norm * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 }
-                writeAndPlay(pcm, sampleRate, durationMs)
+                writeAndPlay(pcm, sampleRate, durationMs, useMediaVolume = true)
             } catch (_: Exception) {
             }
         }
@@ -232,27 +283,40 @@ object UiSoundPlayer {
         soundScope.launch {
             try {
                 val sampleRate = 22050
-                val durationMs = 460
+                val durationMs = 680
                 val numSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(numSamples)
+                val f1 = BiquadFormant().apply { configureBandpass(280f, 4.5f, sampleRate.toFloat()) }
+                val f2 = BiquadFormant().apply { configureBandpass(840f, 5.5f, sampleRate.toFloat()) }
+                val hissFilter = BiquadFormant().apply { configureBandpass(2350f, 2.2f, sampleRate.toFloat()) }
                 var phase = 0.0
-                var lpNoise = 0f
+                val raw = FloatArray(numSamples)
+                var maxAbs = 0.001f
+
                 for (i in 0 until numSamples) {
                     val t = i.toFloat() / numSamples
-                    val baseFreq = 92f - 16f * t
-                    phase += (2.0 * Math.PI * baseFreq) / sampleRate
-                    // 26 Hz feline trill flutter + gritty upper harmonics
-                    val trill = 0.58f + 0.42f * sin(2.0 * Math.PI * 26.0 * t).toFloat()
-                    val env = sin(Math.PI * (t / 0.12f).coerceAtMost(1f)).toFloat() *
-                        exp(-maxOf(0f, t - 0.35f) * 2.8f)
-                    val white = Random.nextFloat() * 2f - 1f
-                    lpNoise = lpNoise * 0.80f + white * 0.20f
-                    val growlHarm = sin(phase) * 0.45 + sin(phase * 2.0) * 0.32 + sin(phase * 3.0) * 0.18
-                    val sample = ((growlHarm.toFloat() * 0.78f + lpNoise * 0.26f) * trill * env * 0.46f)
-                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                    // Throaty feline growl with 25Hz arytenoid trill + aspirated hiss edge
+                    val trill = 0.55f + 0.45f * sin(2.0 * Math.PI * 25.0 * t).toFloat()
+                    val f0 = 86f - 18f * t + sin(2.0 * Math.PI * 25.0 * t).toFloat() * 7f
+                    phase += f0 / sampleRate
+                    val cyc = phase - kotlin.math.floor(phase)
+                    val glottal = (1.0 - 2.0 * cyc).toFloat() * 0.7f + sin(2.0 * Math.PI * cyc).toFloat() * 0.3f
+                    val breath = Random.nextFloat() * 2f - 1f
+                    val throaty = f1.process(glottal) * 0.95f + f2.process(glottal) * 0.55f
+                    val snarlHiss = hissFilter.process(breath) * (0.28f + 0.25f * sin(Math.PI * t).toFloat())
+                    val env = sin((t / 0.10f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat() *
+                        sin(((1f - t) / 0.18f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat()
+                    val s = (throaty * trill + snarlHiss) * env
+                    raw[i] = s
+                    val a = kotlin.math.abs(s)
+                    if (a > maxAbs) maxAbs = a
+                }
+                val norm = 0.84f / maxAbs
+                for (i in 0 until numSamples) {
+                    pcm[i] = (raw[i] * norm * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 }
-                writeAndPlay(pcm, sampleRate, durationMs)
+                writeAndPlay(pcm, sampleRate, durationMs, useMediaVolume = true)
             } catch (_: Exception) {
             }
         }
@@ -262,33 +326,87 @@ object UiSoundPlayer {
         soundScope.launch {
             try {
                 val sampleRate = 22050
-                val durationMs = 270
+                val durationMs = 460
                 val numSamples = (sampleRate * durationMs) / 1000
                 val pcm = ShortArray(numSamples)
+                val f1 = BiquadFormant()
+                val f2 = BiquadFormant()
                 var phase = 0.0
-                var sparklePhase = 0.0
+                val raw = FloatArray(numSamples)
+                var maxAbs = 0.001f
+
                 for (i in 0 until numSamples) {
                     val t = i.toFloat() / numSamples
-                    // Wide-eyed cartoon "BWOING-POP!" upward pitch jump + bright eye-shine sparkle
-                    val popFreq = if (t < 0.55f) {
-                        val u = t / 0.55f
-                        320f + 1180f * (u * u)
+                    // Classic feline rolled "mrrrp-OW?!" curious wide-eyed chirp
+                    val isTrillPart = t < 0.30f
+                    val f0 = if (isTrillPart) {
+                        480f + (t / 0.30f) * 260f
                     } else {
-                        1500f - 140f * ((t - 0.55f) / 0.45f)
+                        val u = (t - 0.30f) / 0.70f
+                        740f + 460f * sin(u * Math.PI * 0.65).toFloat()
                     }
-                    phase += (2.0 * Math.PI * popFreq) / sampleRate
-                    sparklePhase += (2.0 * Math.PI * 1975.5) / sampleRate
-                    val popEnv = sin(Math.PI * (t / 0.06f).coerceAtMost(1f)).toFloat() * exp(-t * 3.6f)
-                    val sparkleEnv = if (t > 0.42f) exp(-(t - 0.42f) * 9.5f) else 0f
-                    val popWave = (sin(phase) * 0.74 + sin(phase * 2.0) * 0.26).toFloat() * popEnv
-                    val sparkleWave = (sin(sparklePhase) * 0.65 + sin(sparklePhase * 1.5) * 0.35).toFloat() * sparkleEnv
-                    val sample = (popWave * 0.38f + sparkleWave * 0.28f)
-                    pcm[i] = (sample * Short.MAX_VALUE).toInt()
+                    phase += f0 / sampleRate
+                    val cyc = phase - kotlin.math.floor(phase)
+                    val glottal = if (cyc < 0.68) sin(Math.PI * cyc / 0.68).toFloat() else -0.35f
+                    val trillMod = if (isTrillPart) (0.60f + 0.40f * sin(2.0 * Math.PI * 31.0 * t).toFloat()) else 1f
+                    if (i % 16 == 0) {
+                        val form1 = if (isTrillPart) 540f else 620f + ((t - 0.30f) / 0.70f) * 500f
+                        val form2 = if (isTrillPart) 1650f else 1750f + ((t - 0.30f) / 0.70f) * 520f
+                        f1.configureBandpass(form1, 6.5f, sampleRate.toFloat())
+                        f2.configureBandpass(form2, 8.2f, sampleRate.toFloat())
+                    }
+                    val breath = (Random.nextFloat() * 2f - 1f) * 0.07f
+                    val exc = glottal + breath
+                    val shaped = f1.process(exc) * 0.90f + f2.process(exc) * 0.55f + exc * 0.10f
+                    val env = sin((t / 0.06f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat() *
+                        sin(((1f - t) / 0.20f).coerceIn(0f, 1f) * Math.PI * 0.5).toFloat()
+                    val s = shaped * trillMod * env
+                    raw[i] = s
+                    val a = kotlin.math.abs(s)
+                    if (a > maxAbs) maxAbs = a
+                }
+                val norm = 0.84f / maxAbs
+                for (i in 0 until numSamples) {
+                    pcm[i] = (raw[i] * norm * Short.MAX_VALUE).toInt()
                         .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
                 }
-                writeAndPlay(pcm, sampleRate, durationMs)
+                writeAndPlay(pcm, sampleRate, durationMs, useMediaVolume = true)
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private class BiquadFormant {
+        private var b0 = 1f
+        private var b1 = 0f
+        private var b2 = 0f
+        private var a1 = 0f
+        private var a2 = 0f
+        private var x1 = 0f
+        private var x2 = 0f
+        private var y1 = 0f
+        private var y2 = 0f
+
+        fun configureBandpass(centerHz: Float, q: Float, sampleRate: Float) {
+            val omega = (2.0 * Math.PI * centerHz.coerceIn(60f, sampleRate * 0.42f) / sampleRate)
+            val sinW = sin(omega)
+            val cosW = kotlin.math.cos(omega)
+            val alpha = sinW / (2.0 * q.coerceAtLeast(0.5f))
+            val a0 = 1.0 + alpha
+            b0 = (alpha / a0).toFloat()
+            b1 = 0f
+            b2 = (-alpha / a0).toFloat()
+            a1 = (-2.0 * cosW / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+        }
+
+        fun process(input: Float): Float {
+            val y = b0 * input + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = input
+            y2 = y1
+            y1 = if (y.isFinite()) y else 0f
+            return y1
         }
     }
 
@@ -375,7 +493,12 @@ object UiSoundPlayer {
         }
     }
 
-    private fun writeAndPlay(pcm: ShortArray, sampleRate: Int, durationMs: Int) {
+    private fun writeAndPlay(
+        pcm: ShortArray,
+        sampleRate: Int,
+        durationMs: Int,
+        useMediaVolume: Boolean = false
+    ) {
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -383,11 +506,13 @@ object UiSoundPlayer {
         )
         if (minBuf <= 0 || pcm.isEmpty()) return
         val bufferBytes = maxOf(pcm.size * 2, minBuf)
+        val usage = if (useMediaVolume) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+        val contentType = if (useMediaVolume) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SONIFICATION
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(usage)
+                    .setContentType(contentType)
                     .build()
             )
             .setAudioFormat(

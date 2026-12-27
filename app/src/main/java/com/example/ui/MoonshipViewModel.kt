@@ -186,6 +186,12 @@ class MoonshipViewModel(
     private val _publicUserCount = MutableStateFlow(0)
     val publicUserCount: StateFlow<Int> = _publicUserCount.asStateFlow()
 
+    private val _adminUsers = MutableStateFlow<List<UserProfile>>(emptyList())
+    val adminUsers: StateFlow<List<UserProfile>> = _adminUsers.asStateFlow()
+
+    private val _isLoadingAdminUsers = MutableStateFlow(false)
+    val isLoadingAdminUsers: StateFlow<Boolean> = _isLoadingAdminUsers.asStateFlow()
+
     private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
     val updateInfo: StateFlow<AppUpdateInfo?> = _updateInfo.asStateFlow()
 
@@ -374,11 +380,17 @@ class MoonshipViewModel(
             pushedUpdate
         }
 
-        val info = AppUpdateChecker.fromWhatsNewAnnouncement(announcement)
+        val githubResult = AppUpdateChecker.checkLatestRelease()
+        val githubInfo = githubResult.getOrNull()
+        val info = AppUpdateChecker.merge(githubInfo, announcement)
         _updateInfo.value = info
         if (info.hasUpdate) {
-            _bannerMessage.value = "Update v${info.latestVersion} ready in Settings"
+            _bannerMessage.value = "Update v${info.latestVersion} ready — tap to install"
         } else if (!silent) {
+            val errMsg = githubResult.exceptionOrNull()?.localizedMessage
+            if (githubInfo == null && announcement == null && !errMsg.isNullOrBlank()) {
+                _updateError.value = errMsg
+            }
             _bannerMessage.value = "You're on the latest version (v${info.currentVersion})"
         }
         _isCheckingUpdate.value = false
@@ -1369,8 +1381,72 @@ class MoonshipViewModel(
 
     fun refreshAdminPanel() = viewModelScope.launch {
         if (isGuest || repository == null) return@launch
+        _isLoadingAdminUsers.value = true
         repository.getAdminConfigHint().onSuccess { _adminConfig.value = it }
-        repository.fetchPublicUserCount().onSuccess { _publicUserCount.value = it }
+        repository.fetchPublicUserCount().onSuccess { count ->
+            _publicUserCount.value = maxOf(_publicUserCount.value, count)
+        }
+        repository.fetchAllUsersForAdmin()
+            .onSuccess { users ->
+                _adminUsers.value = users
+                _publicUserCount.value = maxOf(_publicUserCount.value, users.size)
+            }
+        _isLoadingAdminUsers.value = false
+    }
+
+    fun adminUpdateUserAccount(
+        targetUser: UserProfile,
+        displayName: String,
+        username: String,
+        email: String,
+        bio: String,
+        accountStatus: String,
+        onResult: (Boolean, String) -> Unit
+    ) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            onResult(false, "Sign in with Google first.")
+            return@launch
+        }
+        repository.adminUpdateUserAccount(
+            targetUserId = targetUser.userId,
+            displayName = displayName,
+            username = username,
+            email = email,
+            bio = bio,
+            accountStatus = accountStatus,
+            previousUsername = targetUser.username
+        ).onSuccess {
+            refreshAdminPanel()
+            _bannerMessage.value = "Updated @${username.trim().removePrefix("@")}"
+            onResult(true, "User account updated.")
+        }.onFailure { err ->
+            onResult(false, err.localizedMessage ?: "Failed to update user account.")
+        }
+    }
+
+    fun adminSetUserAdminRole(
+        targetUser: UserProfile,
+        makeAdmin: Boolean,
+        onResult: (Boolean, String) -> Unit
+    ) = viewModelScope.launch {
+        if (isGuest || repository == null) {
+            onResult(false, "Sign in with Google first.")
+            return@launch
+        }
+        repository.adminSetUserAdminRole(targetUser, makeAdmin)
+            .onSuccess {
+                refreshAdminPanel()
+                val msg = if (makeAdmin) {
+                    "${targetUser.displayName.ifBlank { "User" }} granted Admin permissions"
+                } else {
+                    "Admin permissions removed from ${targetUser.displayName.ifBlank { "user" }}"
+                }
+                _bannerMessage.value = msg
+                onResult(true, msg)
+            }
+            .onFailure { err ->
+                onResult(false, err.localizedMessage ?: "Failed to update admin permission.")
+            }
     }
 
     fun claimAdminWithCode(rawCode: String, onResult: (Boolean, String) -> Unit) = viewModelScope.launch {

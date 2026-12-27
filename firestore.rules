@@ -66,6 +66,7 @@ service cloud.firestore {
              isBoundedString(data.username, 2, 40) &&
              isOptionalString(data, 'bio', 240) &&
              isOptionalString(data, 'photoUrl', 1024) &&
+             (!('accountStatus' in data) || data.accountStatus == null || data.accountStatus in ['active', 'verified', 'suspended']) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -138,26 +139,31 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
-    // --- 1. Private User Profile (PII isolated to owner) ---
+    // --- 1. Private User Profile (Owner + Verified App Admins) ---
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if isOwner(userId);
+      allow get: if (isOwner(userId) && isValidId(userId)) || isAdmin();
+      allow list: if isOwner(userId) || isAdmin();
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'email', 'displayName', 'username', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'username', 'bio', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'username', 'bio', 'photoUrl', 'accountStatus', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
+      allow update: if isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'username', 'bio', 'photoUrl', 'updatedAt']);
+                       (
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'username', 'bio', 'photoUrl', 'updatedAt']))
+                         ||
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'username', 'bio', 'photoUrl', 'accountStatus', 'updatedAt']))
+                       );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
 
       // --- 1b. User Categories ---
       match /categories/{categoryId} {
@@ -189,20 +195,20 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(usernameLower) &&
-                       incoming().userId == request.auth.uid &&
+                       (incoming().userId == request.auth.uid || isAdmin()) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'username', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'username', 'photoUrl', 'createdAt', 'updatedAt']) &&
                        isValidUsernameEntry(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(usernameLower) &&
-                       existing().userId == request.auth.uid &&
+                       (existing().userId == request.auth.uid || isAdmin()) &&
                        isValidUsernameEntry(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoUrl', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(usernameLower) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(usernameLower) && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // --- 3. Collaborative & Personal Notes ---

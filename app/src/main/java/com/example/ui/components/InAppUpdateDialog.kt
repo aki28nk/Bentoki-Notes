@@ -3,6 +3,8 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Security
@@ -216,32 +219,85 @@ fun InAppUpdateDialog(
                     modifier = Modifier.size(16.dp).padding(top = 2.dp)
                 )
                 Text(
-                    text = "This update was pushed directly inside Bentoki Notes. Open Settings → Updates to review details or share the app package from this phone.",
+                    text = if (updateInfo.apkDownloadUrl.isNotBlank()) {
+                        "Detected quietly in the background. Tap Download & Install to download the verified APK in your browser for a one-tap Android install."
+                    } else {
+                        "This update was pushed inside Bentoki Notes. Open the release page or Settings → Updates to download and install."
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF9C9CA8)
                 )
             }
 
-            // Primary action: Open Settings → Updates right inside the phone app
-            Button(
-                onClick = {
-                    haptics.tap()
-                    onOpenSettings()
-                    onDismiss()
-                },
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SolarYellow,
-                    contentColor = Color(0xFF141416)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("in_app_update_open_button")
-            ) {
-                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Open Updates in Settings", fontWeight = FontWeight.Bold)
+            val installTargetUrl = updateInfo.apkDownloadUrl.ifBlank { updateInfo.downloadPageUrl }
+
+            if (installTargetUrl.isNotBlank()) {
+                Button(
+                    onClick = {
+                        haptics.tap()
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(installTargetUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(intent)
+                        }.onFailure {
+                            onOpenSettings()
+                        }
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SolarYellow,
+                        contentColor = Color(0xFF141416)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("in_app_update_download_button")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Download & Install v${updateInfo.latestVersion}", fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        haptics.tap()
+                        onOpenSettings()
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Color(0x33FFFFFF)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("in_app_update_open_button")
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = WarmCream, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Updates in Settings", color = WarmCream)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        haptics.tap()
+                        onOpenSettings()
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SolarYellow,
+                        contentColor = Color(0xFF141416)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("in_app_update_open_button")
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Updates in Settings", fontWeight = FontWeight.Bold)
+                }
             }
 
             // Secondary actions

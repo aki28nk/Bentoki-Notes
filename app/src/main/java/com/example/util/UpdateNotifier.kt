@@ -71,7 +71,7 @@ object UpdateNotifier {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bentoki)
-            .setContentTitle("Bentoki Notes ${info.latestVersion} is ready")
+            .setContentTitle("Bentoki Notes v${info.latestVersion} is ready")
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

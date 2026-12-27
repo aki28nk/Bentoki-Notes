@@ -159,6 +159,19 @@ jobs:
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "tag=$SAFE_TAG" >> "$GITHUB_OUTPUT"
             echo "label=$SAFE_TAG" >> "$GITHUB_OUTPUT"
+          elif [ "$REF_NAME" = "main" ] || [ "$REF_NAME" = "master" ]; then
+            APP_VERSION="$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | tr -cd 'a-zA-Z0-9._+-')"
+            if [ -n "$APP_VERSION" ]; then
+              RELEASE_TAG="v${APP_VERSION#v}"
+              echo "is_release=true" >> "$GITHUB_OUTPUT"
+              echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+              echo "label=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+            else
+              SHORT_SHA="${SHA::7}"
+              echo "is_release=false" >> "$GITHUB_OUTPUT"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              echo "label=${REF_NAME}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            fi
           else
             SHORT_SHA="${SHA::7}"
             SAFE_REF="${REF_NAME//[^a-zA-Z0-9._-]/-}"

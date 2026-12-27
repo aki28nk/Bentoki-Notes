@@ -532,10 +532,19 @@ fun DeveloperCatDialog(
         bigEyesUntilSec = -1f
         startledUntilSec = -1f
         purrUntilSec = simTime + 2.6f
-        statusRippleText = when {
-            petCount % 4 == 0 -> "*mrrp!* ♥"
-            petCount % 2 == 0 -> "*purrrrrr…*"
-            else -> "*happy blink*"
+        when (petCount % 3) {
+            1 -> {
+                statusRippleText = "*mee-oww!* ♥"
+                UiSoundPlayer.playCatMeow()
+            }
+            2 -> {
+                statusRippleText = "*mrrrp-ow?!*"
+                UiSoundPlayer.playCatBigEye()
+            }
+            else -> {
+                statusRippleText = "*grrrr-purr…*"
+                UiSoundPlayer.playCatGrrrr()
+            }
         }
         statusRippleStamp = System.currentTimeMillis()
         haptics.tap()
@@ -1027,7 +1036,7 @@ private fun AsciiCatStage(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Tap text above for sounds  ·  Tap cat to pet  ·  Drag gaze",
+                text = "Tap cat or mood above for real cat sounds  ·  Drag gaze",
                 color = WarmCream.copy(alpha = 0.52f),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,

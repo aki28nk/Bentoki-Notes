@@ -11,6 +11,7 @@
         "username": { "type": "string", "description": "Unique handle without @ prefix." },
         "bio": { "type": "string", "description": "Short profile bio." },
         "photoUrl": { "type": "string", "description": "Avatar URL, resource key, or compact reference." },
+        "accountStatus": { "type": "string", "enum": ["active", "verified", "suspended"], "description": "Admin-managed account status." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on create." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated on write." }
       },

@@ -17,6 +17,7 @@ data class UserProfile(
     val username: String = "",
     val bio: String = "",
     val photoUrl: String = "",
+    val accountStatus: String = "active",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

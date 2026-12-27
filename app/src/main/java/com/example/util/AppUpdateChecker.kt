@@ -17,6 +17,7 @@ data class AppUpdateInfo(
     val publishedAt: String = "",
     val apkAssetName: String = "",
     val apkAssetSizeBytes: Long = 0L,
+    val apkDownloadUrl: String = "",
     val checkedAtMs: Long = System.currentTimeMillis(),
     val source: String = "settings"
 ) {
@@ -42,13 +43,22 @@ object AppUpdateChecker {
     val BUILT_IN_WHATS_NEW: List<WhatsNewEntry> = listOf(
         WhatsNewEntry(
             version = "v${BuildConfig.VERSION_NAME}",
-            title = "Bentoki Notes Cloud Sign-In & Hardened Build",
+            title = "Real Cat Audio, Locked Stickers, Admin Accounts & Instant Releases",
             highlights = listOf(
-                "Hardened Google Sign-In & Firebase initialization with R8 / resource-shrinker keep rules",
+                "Synthesized formant cat sounds (Meow, Grrrr, Big Eye) on ASCII cat & mood tap",
+                "Stickers stay locked in place after paste until you tap Move to reposition",
+                "Admin Center account editor for all users (profile, @username, status & admin roles)",
+                "Silent background release check with notification & 1-tap APK download",
+                "Fixed debuggable / JDWP agent startup while keeping Cloud Sign-In hardened"
+            )
+        ),
+        WhatsNewEntry(
+            version = "v1.4",
+            title = "Cloud Sign-In & Slim Build",
+            highlights = listOf(
+                "Hardened Google Sign-In & Firebase initialization with R8 keep rules",
                 "Seamless Guest-to-Cloud upgrade across Auth, Profile, and Social screens",
-                "Clear GitHub CI & build diagnostics for Cloud Sign-In configuration",
-                "Interactive ASCII cat mood pill plays Meow, Grrrr, and Big Eye sounds on tap",
-                "Slim ~4.4 MB APK with compressed visuals and smooth 120Hz animations"
+                "Slim under-5 MB APK with compressed visuals and 120Hz animations"
             )
         ),
         WhatsNewEntry(
@@ -69,8 +79,8 @@ object AppUpdateChecker {
             return AppUpdateInfo(
                 currentVersion = BuildConfig.VERSION_NAME,
                 latestVersion = BuildConfig.VERSION_NAME,
-                releaseNotes = "You are on the latest Bentoki Notes version. Updates pushed from Admin Center appear right here in Settings.",
-                downloadPageUrl = "",
+                releaseNotes = "You are on the latest Bentoki Notes version. New releases appear right here automatically.",
+                downloadPageUrl = RELEASES_WEB_URL,
                 hasUpdate = false,
                 releaseTitle = "Up to Date",
                 source = "settings"
@@ -84,13 +94,43 @@ object AppUpdateChecker {
         return AppUpdateInfo(
             currentVersion = BuildConfig.VERSION_NAME,
             latestVersion = cleanVer.ifBlank { BuildConfig.VERSION_NAME },
-            releaseNotes = announcement.message.trim().ifBlank { "A new Bentoki Notes update is ready in Settings." },
-            downloadPageUrl = "",
+            releaseNotes = announcement.message.trim().ifBlank { "A new Bentoki Notes update is ready to install." },
+            downloadPageUrl = RELEASES_WEB_URL,
             hasUpdate = newer,
             releaseTitle = announcement.title.trim().ifBlank { "Bentoki Notes Update" },
             publishedAt = dateStr,
             source = "settings"
         )
+    }
+
+    fun merge(github: AppUpdateInfo?, pushed: com.example.data.WhatsNewAnnouncement?): AppUpdateInfo {
+        val pushedInfo = fromWhatsNewAnnouncement(pushed)
+        if (github == null) return pushedInfo
+        if (!pushedInfo.hasUpdate) return github
+        if (!github.hasUpdate) {
+            return pushedInfo.copy(
+                downloadPageUrl = github.downloadPageUrl.ifBlank { RELEASES_WEB_URL },
+                apkAssetName = github.apkAssetName,
+                apkAssetSizeBytes = github.apkAssetSizeBytes,
+                apkDownloadUrl = github.apkDownloadUrl
+            )
+        }
+        val githubAhead = isVersionNewer(github.latestVersion, pushedInfo.latestVersion)
+        val sameVersion = !githubAhead && !isVersionNewer(pushedInfo.latestVersion, github.latestVersion)
+        return when {
+            githubAhead -> github
+            sameVersion -> pushedInfo.copy(
+                downloadPageUrl = github.downloadPageUrl.ifBlank { RELEASES_WEB_URL },
+                apkAssetName = github.apkAssetName,
+                apkAssetSizeBytes = github.apkAssetSizeBytes,
+                apkDownloadUrl = github.apkDownloadUrl,
+                publishedAt = github.publishedAt.ifBlank { pushedInfo.publishedAt },
+                source = "release+settings"
+            )
+            else -> pushedInfo.copy(
+                downloadPageUrl = github.downloadPageUrl.ifBlank { RELEASES_WEB_URL }
+            )
+        }
     }
 
     suspend fun checkLatestRelease(): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
@@ -173,6 +213,7 @@ object AppUpdateChecker {
 
         var apkName = ""
         var apkSize = 0L
+        var apkDownloadUrl = ""
         val assets = json.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -181,6 +222,10 @@ object AppUpdateChecker {
                 if (name.endsWith(".apk", ignoreCase = true)) {
                     apkName = name
                     apkSize = asset.optLong("size", 0L)
+                    val candidateUrl = asset.optString("browser_download_url", "")
+                    if (candidateUrl.startsWith("https://github.com/") || candidateUrl.startsWith("https://objects.githubusercontent.com/")) {
+                        apkDownloadUrl = candidateUrl
+                    }
                     break
                 }
             }
@@ -197,7 +242,9 @@ object AppUpdateChecker {
                 releaseTitle = releaseTitle,
                 publishedAt = publishedDate,
                 apkAssetName = apkName,
-                apkAssetSizeBytes = apkSize
+                apkAssetSizeBytes = apkSize,
+                apkDownloadUrl = apkDownloadUrl,
+                source = "github_release"
             )
         )
     }

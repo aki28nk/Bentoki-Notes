@@ -185,3 +185,75 @@ test("Rejects ghost fields and future timestamps on notes", async () => {
     })
   );
 });
+
+test("Verified admin can list and edit any user account while regular user cannot", async () => {
+  const now = new Date(Date.now() - 2000);
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ownerDb = testEnv
+    .authenticatedContext("owner_1", {
+      email: "spectralfoodsaversidp@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).set({
+      userId: ALICE,
+      email: "alice@example.com",
+      displayName: "Alice",
+      username: "alice_dev",
+      bio: "Designer",
+      photoUrl: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_dev").set({
+      userId: ALICE,
+      displayName: "Alice",
+      username: "alice_dev",
+      photoUrl: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Regular user cannot list or edit Alice's account
+  await assertFails(bobDb.collection("users").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).update({
+      displayName: "Hacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner grants Bob admin role
+  await assertSucceeds(
+    ownerDb.collection("admins").doc(BOB).set({
+      userId: BOB,
+      displayName: "Bob Admin",
+      username: "bob_admin",
+      role: "admin",
+      grantedBy: "owner",
+      createdAt: now,
+    })
+  );
+
+  // Admin Bob can list all users and edit Alice's account & username
+  await assertSucceeds(bobDb.collection("users").get());
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE).update({
+      displayName: "Alice Verified",
+      accountStatus: "verified",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("usernames").doc("alice_dev").update({
+      displayName: "Alice Verified",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

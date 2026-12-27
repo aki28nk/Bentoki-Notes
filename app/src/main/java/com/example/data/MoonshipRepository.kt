@@ -1114,5 +1114,118 @@ class MoonshipRepository(
     } catch (_: Exception) {
         Result.success(0)
     }
+
+    suspend fun fetchAllUsersForAdmin(): Result<List<UserProfile>> = try {
+        requireUserId()
+        val snap = db.collection("users").limit(100).get().await()
+        val users = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .sortedBy { it.displayName.lowercase() }
+        Result.success(users)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users")
+        Result.failure(e)
+    }
+
+    suspend fun adminUpdateUserAccount(
+        targetUserId: String,
+        displayName: String,
+        username: String,
+        email: String,
+        bio: String,
+        accountStatus: String,
+        previousUsername: String
+    ): Result<Unit> = try {
+        requireUserId()
+        val cleanName = displayName.trim().take(80).ifBlank { "Bentoki User" }
+        val cleanHandle = sanitizeId(username.removePrefix("@")).take(36)
+        require(cleanHandle.length >= 2) { "Username must be at least 2 characters (letters, numbers, _ or -)." }
+        val cleanEmail = email.trim().take(254)
+        require(cleanEmail.length >= 3) { "Email must be at least 3 characters." }
+        val cleanBio = bio.trim().take(240)
+        val cleanStatus = if (accountStatus in setOf("active", "verified", "suspended")) accountStatus else "active"
+
+        val newEntryRef = db.collection("usernames").document(cleanHandle)
+        val existingEntry = newEntryRef.get().await()
+        if (existingEntry.exists() && existingEntry.getString("userId") != targetUserId) {
+            return Result.failure(IllegalStateException("Username '@$cleanHandle' is already taken."))
+        }
+
+        val userRef = db.collection("users").document(targetUserId)
+        val targetSnap = userRef.get().await()
+        val existingPhoto = targetSnap.getString("photoUrl") ?: ""
+        userRef.update(
+            mapOf(
+                "displayName" to cleanName,
+                "username" to cleanHandle,
+                "email" to cleanEmail,
+                "bio" to cleanBio,
+                "accountStatus" to cleanStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+
+        if (existingEntry.exists() && existingEntry.getString("userId") == targetUserId) {
+            newEntryRef.update(
+                mapOf(
+                    "displayName" to cleanName,
+                    "username" to cleanHandle,
+                    "photoUrl" to existingPhoto,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            newEntryRef.set(
+                mapOf(
+                    "userId" to targetUserId,
+                    "displayName" to cleanName,
+                    "username" to cleanHandle,
+                    "photoUrl" to existingPhoto,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val oldKey = sanitizeId(previousUsername.removePrefix("@"))
+            if (oldKey.isNotBlank() && oldKey != cleanHandle) {
+                val oldRef = db.collection("usernames").document(oldKey)
+                val oldSnap = oldRef.get().await()
+                if (oldSnap.exists() && oldSnap.getString("userId") == targetUserId) {
+                    oldRef.delete().await()
+                }
+            }
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$targetUserId")
+        Result.failure(e)
+    }
+
+    suspend fun adminSetUserAdminRole(targetUser: UserProfile, makeAdmin: Boolean): Result<Unit> = try {
+        val actorEmail = auth.currentUser?.email ?: auth.currentUser?.uid ?: "admin"
+        val adminRef = db.collection("admins").document(targetUser.userId)
+        if (makeAdmin) {
+            adminRef.set(
+                mapOf(
+                    "userId" to targetUser.userId,
+                    "displayName" to targetUser.displayName.ifBlank { "Admin" }.take(80),
+                    "username" to targetUser.username.take(40),
+                    "role" to "admin",
+                    "grantedBy" to "admin:${actorEmail.take(48)}",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            adminRef.delete().await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "admins/${targetUser.userId}")
+        Result.failure(e)
+    }
 }
 

@@ -45,6 +45,31 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `AppUpdateChecker merges GitHub APK download URL with pushed announcement`() {
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.6", "1.5"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.5", "1.5"))
+
+    val gh = com.example.util.AppUpdateInfo(
+      currentVersion = "1.5",
+      latestVersion = "1.6",
+      releaseNotes = "GitHub notes",
+      downloadPageUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/tag/v1.6",
+      hasUpdate = true,
+      apkAssetName = "BentokiNotes-v1.6-release.apk",
+      apkDownloadUrl = "https://github.com/aki28nk/Bentoki-Notes/releases/download/v1.6/BentokiNotes-v1.6-release.apk"
+    )
+    val pushed = com.example.data.WhatsNewAnnouncement(
+      version = "v1.6",
+      title = "New Release",
+      message = "Admin highlight"
+    )
+    val merged = com.example.util.AppUpdateChecker.merge(gh, pushed)
+    assertTrue(merged.hasUpdate)
+    assertTrue(merged.apkDownloadUrl.endsWith(".apk"))
+    assertTrue(merged.releaseNotes == "Admin highlight")
+  }
+
+  @Test
   fun `MainActivity creates without crashing`() {
     val controller = Robolectric.buildActivity(MainActivity::class.java).create()
     val activity = controller.get()

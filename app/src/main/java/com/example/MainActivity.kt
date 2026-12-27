@@ -336,6 +336,8 @@ private fun AuthenticatedMoonshipApp(
     val adminsList by viewModel.adminsList.collectAsStateWithLifecycle()
     val adminConfig by viewModel.adminConfig.collectAsStateWithLifecycle()
     val publicUserCount by viewModel.publicUserCount.collectAsStateWithLifecycle()
+    val adminUsers by viewModel.adminUsers.collectAsStateWithLifecycle()
+    val isLoadingAdminUsers by viewModel.isLoadingAdminUsers.collectAsStateWithLifecycle()
     val whatsNew by viewModel.whatsNewState.collectAsStateWithLifecycle()
     val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
@@ -933,6 +935,8 @@ private fun AuthenticatedMoonshipApp(
             currentUserId = currentUserId,
             adminConfig = adminConfig,
             admins = adminsList,
+            allUsers = adminUsers,
+            isLoadingUsers = isLoadingAdminUsers,
             allNotes = allNotes,
             publicUserCount = publicUserCount,
             whatsNew = whatsNew,
@@ -940,6 +944,8 @@ private fun AuthenticatedMoonshipApp(
             onSetOrRotateCode = viewModel::setOrRotateAdminCode,
             onDisableCode = viewModel::disableAdminCode,
             onRevokeAdmin = viewModel::revokeAdminMember,
+            onAdminUpdateUserAccount = viewModel::adminUpdateUserAccount,
+            onAdminToggleUserRole = viewModel::adminSetUserAdminRole,
             onPublishWhatsNew = viewModel::publishWhatsNew,
             onDismiss = { showAdminPanel = false }
         )

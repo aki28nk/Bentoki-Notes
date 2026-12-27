@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +46,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -124,6 +126,7 @@ fun FloatingStickerOverlayLayer(
     if (stickers.isEmpty()) return
 
     var selectedStickerId by remember { mutableStateOf<String?>(null) }
+    var movingStickerId by remember { mutableStateOf<String?>(null) }
     var pageWidthPx by remember { mutableFloatStateOf(1080f) }
     var pageHeightPx by remember { mutableFloatStateOf(1800f) }
 
@@ -138,7 +141,10 @@ fun FloatingStickerOverlayLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(selectedStickerId) {
-                        detectTapGestures { selectedStickerId = null }
+                        detectTapGestures {
+                            selectedStickerId = null
+                            movingStickerId = null
+                        }
                     }
             )
         }
@@ -146,6 +152,7 @@ fun FloatingStickerOverlayLayer(
         stickers.forEachIndexed { idx, sticker ->
             key(sticker.id) {
                 val isSelected = selectedStickerId == sticker.id
+                val isMoveEnabled = movingStickerId == sticker.id
                 val isFreshPaste = newlyAddedStickerId == sticker.id
 
                 SimpleFloatingStickerItem(
@@ -154,18 +161,31 @@ fun FloatingStickerOverlayLayer(
                     pageWidthPx = pageWidthPx,
                     pageHeightPx = pageHeightPx,
                     isSelected = isSelected,
+                    isMoveEnabled = isMoveEnabled,
                     isFreshPaste = isFreshPaste,
                     onFreshPasteDone = {
                         if (isFreshPaste) onClearNewlyAdded()
                     },
                     onToggleSelect = {
-                        selectedStickerId = if (isSelected) null else sticker.id
+                        if (isSelected) {
+                            selectedStickerId = null
+                            movingStickerId = null
+                        } else {
+                            selectedStickerId = sticker.id
+                            movingStickerId = null
+                        }
+                        onBringToFront(sticker.id)
+                    },
+                    onToggleMoveMode = {
+                        selectedStickerId = sticker.id
+                        movingStickerId = if (isMoveEnabled) null else sticker.id
                         onBringToFront(sticker.id)
                     },
                     onBringToFront = { onBringToFront(sticker.id) },
                     onUpdate = onUpdateSticker,
                     onDelete = {
                         if (selectedStickerId == sticker.id) selectedStickerId = null
+                        if (movingStickerId == sticker.id) movingStickerId = null
                         onDeleteSticker(sticker.id)
                     },
                     interactive = interactive,
@@ -183,9 +203,11 @@ private fun SimpleFloatingStickerItem(
     pageWidthPx: Float,
     pageHeightPx: Float,
     isSelected: Boolean,
+    isMoveEnabled: Boolean,
     isFreshPaste: Boolean,
     onFreshPasteDone: () -> Unit,
     onToggleSelect: () -> Unit,
+    onToggleMoveMode: () -> Unit,
     onBringToFront: () -> Unit,
     onUpdate: (NoteBlock) -> Unit,
     onDelete: () -> Unit,
@@ -305,30 +327,34 @@ private fun SimpleFloatingStickerItem(
                                         onToggleSelect()
                                     }
                                 }
-                                .pointerInput(sticker.id) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            isDragging = true
-                                            haptics.tick()
-                                            onBringToFront()
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val dx = if (dragAmount.x.isFinite()) dragAmount.x else 0f
-                                            val dy = if (dragAmount.y.isFinite()) dragAmount.y else 0f
-                                            posXPx = safeClamp(posXPx + dx, -baseSizePx * 0.35f, pageWidthPx - baseSizePx * 0.35f, posXPx)
-                                            posYPx = safeClamp(posYPx + dy, -12f, pageHeightPx - baseSizePx * 0.35f, posYPx)
-                                        },
-                                        onDragEnd = {
-                                            isDragging = false
-                                            haptics.tap()
-                                            val xDp = with(density) { posXPx.toDp().value }.toDouble()
-                                            val yDp = with(density) { posYPx.toDp().value }.toDouble()
-                                            onUpdate(sticker.copy(posX = xDp, posY = yDp))
-                                        },
-                                        onDragCancel = { isDragging = false }
-                                    )
-                                }
+                                .then(
+                                    if (isMoveEnabled) {
+                                        Modifier.pointerInput(sticker.id, true) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    isDragging = true
+                                                    haptics.tick()
+                                                    onBringToFront()
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val dx = if (dragAmount.x.isFinite()) dragAmount.x else 0f
+                                                    val dy = if (dragAmount.y.isFinite()) dragAmount.y else 0f
+                                                    posXPx = safeClamp(posXPx + dx, -baseSizePx * 0.35f, pageWidthPx - baseSizePx * 0.35f, posXPx)
+                                                    posYPx = safeClamp(posYPx + dy, -12f, pageHeightPx - baseSizePx * 0.35f, posYPx)
+                                                },
+                                                onDragEnd = {
+                                                    isDragging = false
+                                                    haptics.tap()
+                                                    val xDp = with(density) { posXPx.toDp().value }.toDouble()
+                                                    val yDp = with(density) { posYPx.toDp().value }.toDouble()
+                                                    onUpdate(sticker.copy(posX = xDp, posY = yDp))
+                                                },
+                                                onDragCancel = { isDragging = false }
+                                            )
+                                        }
+                                    } else Modifier
+                                )
                         } else Modifier
                     )
                     .graphicsLayer {
@@ -354,7 +380,7 @@ private fun SimpleFloatingStickerItem(
                 }
             }
 
-            // Simple compact menu shown when you click the sticker: Opacity, Move, Delete
+            // Simple compact menu shown when you click the sticker: Move/Lock toggle, Opacity, Delete
             AnimatedVisibility(
                 visible = isSelected && !isDragging && !isDeleting,
                 enter = fadeIn(tween(120)) + scaleIn(tween(140), initialScale = 0.88f),
@@ -363,22 +389,49 @@ private fun SimpleFloatingStickerItem(
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color(0xEE181820),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isMoveEnabled) SolarYellow.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
+                    ),
                     shadowElevation = 8.dp,
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenWith,
-                            contentDescription = "Drag sticker to move",
-                            tint = SolarYellow,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(modifier = Modifier.width(108.dp)) {
+                        Surface(
+                            onClick = {
+                                haptics.tap()
+                                onToggleMoveMode()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isMoveEnabled) SolarYellow else Color(0xFF282834),
+                            border = BorderStroke(1.dp, if (isMoveEnabled) SolarYellow else Color(0x33FFFFFF)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("sticker_move_toggle_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isMoveEnabled) Icons.Rounded.OpenWith else Icons.Rounded.Lock,
+                                    contentDescription = if (isMoveEnabled) "Moving sticker, tap to lock" else "Sticker locked, tap to move",
+                                    tint = if (isMoveEnabled) Color(0xFF141416) else WarmCream,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isMoveEnabled) "Moving" else "Move",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isMoveEnabled) Color(0xFF141416) else WarmCream
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.width(104.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
