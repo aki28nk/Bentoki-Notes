@@ -43,13 +43,42 @@ object AppUpdateChecker {
     val BUILT_IN_WHATS_NEW: List<WhatsNewEntry> = listOf(
         WhatsNewEntry(
             version = "v${BuildConfig.VERSION_NAME}",
-            title = "Real Cat Audio, Locked Stickers, Admin Accounts & Instant Releases",
+            title = "Release Polish, Verified Updates & GitHub Sync Ready",
+            highlights = listOf(
+                "Bumped release to v1.9.3 (Build 13) with clean, verified changelog history",
+                "Verified in-app APK updater with ZIP/APK magic-byte & HTML rejection checks",
+                "Full Super Share QR generator, CameraX scanner & Nearby Wi-Fi AirDrop animations",
+                "Hardened Google Sign-In, Firebase Auth & App Check R8 keep rules",
+                "Zero hardcoded secrets in source code or workflow files"
+            )
+        ),
+        WhatsNewEntry(
+            version = "v1.9.2",
+            title = "Super Share QR, Nearby AirDrop & Verified In-App Updates",
+            highlights = listOf(
+                "Live QR code generator & share card plus real CameraX QR scanner with gallery fallback",
+                "Real nearby Wi-Fi AirDrop discovery with two-way Accept/Decline & celebration animations",
+                "Verified in-app APK downloader with ZIP/APK integrity check & Package Installer chooser",
+                "Hardened Google Sign-In, Firebase Auth & App Check R8 keep rules",
+                "Fixed non-APK HTML fallback handling and improved update version tracking"
+            )
+        ),
+        WhatsNewEntry(
+            version = "v1.9.1",
+            title = "In-App APK Updater & Signing Consistency",
+            highlights = listOf(
+                "In-app APK streaming with live progress bar and Android Package Installer chooser",
+                "Consistent signing verification and SHA-1 checks for smooth in-place updates",
+                "Zero hardcoded secrets in source code; all keys kept safely enclosed"
+            )
+        ),
+        WhatsNewEntry(
+            version = "v1.5",
+            title = "Real Cat Audio, Locked Stickers & Admin Accounts",
             highlights = listOf(
                 "Synthesized formant cat sounds (Meow, Grrrr, Big Eye) on ASCII cat & mood tap",
                 "Stickers stay locked in place after paste until you tap Move to reposition",
-                "Admin Center account editor for all users (profile, @username, status & admin roles)",
-                "Silent background release check with notification & 1-tap APK download",
-                "Fixed debuggable / JDWP agent startup while keeping Cloud Sign-In hardened"
+                "Admin Center account editor for all users (profile, @username, status & admin roles)"
             )
         ),
         WhatsNewEntry(

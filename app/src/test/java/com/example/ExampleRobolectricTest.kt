@@ -70,22 +70,35 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `AppUpdateChecker handles v1_9_1 and v2_0 versions correctly`() {
-    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("2.0", "1.9.1"))
-    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.1", "1.9"))
-    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.1", "1.8"))
-    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9", "1.8"))
-    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.9.1"))
-    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.9.1", "1.9.1"))
+  fun `AppUpdateChecker handles v1_9_3 and earlier versions correctly`() {
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("2.0", "1.9.3"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.3", "1.9.2"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.3", "1.9.1"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.3", "1.9"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.2", "1.9.1"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.9.2", "1.9.3"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.9.3", "1.9.3"))
   }
 
   @Test
-  fun `ApkInstallerHelper file path and unknown install check resolve properly`() {
+  fun `ApkInstallerHelper validates APK magic bytes and resolves update paths`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    val file = com.example.util.ApkInstallerHelper.getDownloadedApkFile(context, "1.9.1")
-    assertTrue(file.name == "BentokiNotes-v1.9.1.apk")
+    val file = com.example.util.ApkInstallerHelper.getDownloadedApkFile(context, "1.9.3")
+    assertTrue(file.name == "BentokiNotes-v1.9.3.apk")
     assertTrue(file.parentFile?.name == "updates")
     assertNotNull(com.example.util.ApkInstallerHelper.getUpdatesDirectory(context))
+
+    val htmlFile = java.io.File(context.cacheDir, "fake_page.apk").apply { writeText("<html>not apk</html>") }
+    val validApk = java.io.File(context.cacheDir, "valid_stub.apk").apply {
+      writeBytes(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4))
+    }
+    try {
+      assertFalse(com.example.util.ApkInstallerHelper.isValidApkFile(htmlFile))
+      assertTrue(com.example.util.ApkInstallerHelper.isValidApkFile(validApk))
+    } finally {
+      htmlFile.delete()
+      validApk.delete()
+    }
   }
 
   @Test

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.moonship.qxrktp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 11
-    versionName = "1.9.1"
+    versionCode = 13
+    versionName = "1.9.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

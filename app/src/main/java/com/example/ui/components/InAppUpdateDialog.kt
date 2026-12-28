@@ -99,7 +99,7 @@ fun InAppUpdateDialog(
     // Check if an existing downloaded APK matching this target version already exists in cache
     val existingApkFile = remember(updateInfo.latestVersion) {
         val f = ApkInstallerHelper.getDownloadedApkFile(context, updateInfo.latestVersion)
-        if (f.exists() && f.length() > 0L) f else null
+        if (ApkInstallerHelper.isValidApkFile(f)) f else null
     }
 
     LaunchedEffect(existingApkFile) {
@@ -569,9 +569,8 @@ fun InAppUpdateDialog(
                 }
             }
 
-            val directApkUrl = updateInfo.apkDownloadUrl.ifBlank {
-                if (updateInfo.source == "testing_mode") "" else updateInfo.downloadPageUrl
-            }
+            val hasDirectApk = updateInfo.apkDownloadUrl.isNotBlank() || updateInfo.source == "testing_mode"
+            val directApkUrl = updateInfo.apkDownloadUrl
 
             // Primary Action Buttons
             when (val state = downloadState) {
@@ -616,7 +615,21 @@ fun InAppUpdateDialog(
 
                 is DownloadState.Error, DownloadState.Idle -> {
                     Button(
-                        onClick = { startDownload(directApkUrl) },
+                        onClick = {
+                            if (hasDirectApk) {
+                                startDownload(directApkUrl)
+                            } else {
+                                haptics.tap()
+                                val target = updateInfo.downloadPageUrl
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }.onFailure { onOpenSettings() }
+                            }
+                        },
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SolarYellow,
@@ -627,10 +640,18 @@ fun InAppUpdateDialog(
                             .height(50.dp)
                             .testTag("in_app_update_download_button")
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            if (hasDirectApk) Icons.Rounded.Download else Icons.Rounded.OpenInBrowser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (downloadState is DownloadState.Error) "Retry In-App Download" else "Download & Install v${updateInfo.latestVersion}",
+                            text = when {
+                                downloadState is DownloadState.Error && hasDirectApk -> "Retry In-App Download"
+                                hasDirectApk -> "Download & Install v${updateInfo.latestVersion}"
+                                else -> "Open Release v${updateInfo.latestVersion}"
+                            },
                             fontWeight = FontWeight.Bold
                         )
                     }

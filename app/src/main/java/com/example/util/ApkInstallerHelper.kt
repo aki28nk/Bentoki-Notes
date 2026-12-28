@@ -43,6 +43,20 @@ object ApkInstallerHelper {
         return File(getUpdatesDirectory(context), "BentokiNotes-v$safeVersion.apk")
     }
 
+    /**
+     * Checks that [file] exists, has content, and starts with ZIP/APK magic bytes ('P', 'K').
+     * Prevents accidentally trying to install a cached HTML web page as an APK.
+     */
+    fun isValidApkFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 4L) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(2)
+                input.read(header) == 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
     fun canRequestPackageInstalls(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.packageManager.canRequestPackageInstalls()
@@ -149,6 +163,13 @@ object ApkInstallerHelper {
                 return@flow
             }
 
+            val contentType = connection.contentType.orEmpty().lowercase()
+            if (contentType.contains("text/html")) {
+                connection.disconnect()
+                emit(DownloadState.Error("Release link returned a web page instead of an APK file."))
+                return@flow
+            }
+
             val totalBytes = connection.contentLengthLong.let { if (it > 0L) it else 0L }
             var downloadedBytes = 0L
 
@@ -181,9 +202,9 @@ object ApkInstallerHelper {
             }
             connection.disconnect()
 
-            if (tempFile.length() == 0L) {
+            if (!isValidApkFile(tempFile)) {
                 tempFile.delete()
-                emit(DownloadState.Error("Downloaded file is empty"))
+                emit(DownloadState.Error("Downloaded file is not a valid APK package."))
                 return@flow
             }
 
