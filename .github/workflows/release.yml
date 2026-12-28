@@ -180,33 +180,85 @@ jobs:
             echo "label=${SAFE_REF}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check Firebase config
+      - name: Check Firebase config & signing secrets
         id: firebase
         shell: bash
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          MISSING=()
+
+          # 1. Restore & validate app/google-services.json (accepts raw JSON or base64)
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "Restoring app/google-services.json from GitHub Secret..."
-            if ! tr -d '\r\n ' <<< "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json; then
-              echo "::warning::GOOGLE_SERVICES_JSON_BASE64 could not be decoded; continuing without Firebase config."
-              rm -f app/google-services.json
-            elif ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
-              echo "::warning::Decoded app/google-services.json is not valid JSON; continuing without Firebase config."
-              rm -f app/google-services.json
+            TRIMMED_GS="$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | sed -e 's/^[[:space:]]*//')"
+            if [[ "$TRIMMED_GS" == \{* ]]; then
+              echo "Restoring app/google-services.json from raw JSON secret..."
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json
+            else
+              echo "Restoring app/google-services.json from base64 secret..."
+              if ! tr -d '\r\n "' <<< "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json; then
+                echo "::error::GOOGLE_SERVICES_JSON_BASE64 could not be decoded. Paste either the raw JSON of app/google-services.json or its base64 output."
+                rm -f app/google-services.json
+                exit 1
+              fi
             fi
           fi
-          if [ -f app/google-services.json ]; then
-            echo "Found valid app/google-services.json (Cloud Sign-In & Firestore enabled)"
-            echo "has_firebase=true" >> "$GITHUB_OUTPUT"
-            echo '### Cloud Sign-In: Enabled (`app/google-services.json` present)' >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -f app/google-services.json ]; then
+            MISSING+=("GOOGLE_SERVICES_JSON_BASE64")
           else
-            echo "::warning::app/google-services.json is missing. Add repository secret GOOGLE_SERVICES_JSON_BASE64 (base64 of app/google-services.json) to enable Google Cloud Sign-In in GitHub-built APKs."
-            echo "has_firebase=false" >> "$GITHUB_OUTPUT"
-            echo '### Cloud Sign-In: Disabled (Guest Mode Only)' >> "$GITHUB_STEP_SUMMARY"
-            echo 'Add `GOOGLE_SERVICES_JSON_BASE64` in **Settings -> Secrets and variables -> Actions** so GitHub Releases include Google Sign-In & Firestore Sync.' >> "$GITHUB_STEP_SUMMARY"
+            python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          clients = data.get("client", [])
+          pkg_ok = any(c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.aistudio.moonship.qxrktp" for c in clients)
+          web_ok = any(o.get("client_type") == 3 and o.get("client_id") for c in clients for o in c.get("oauth_client", []))
+          if not pkg_ok:
+              print("::error::app/google-services.json does not contain package com.aistudio.moonship.qxrktp")
+              sys.exit(1)
+          if not web_ok:
+              print("::error::app/google-services.json is missing a Web OAuth client (client_type: 3) required for Google Sign-In.")
+              sys.exit(1)
+          print("Validated app/google-services.json (package + Web OAuth client ID OK)")
+          PY
           fi
+
+          # 2. Check signing keystore availability (release OR debug)
+          USE_RELEASE=0
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            USE_RELEASE=1
+          elif [ -z "$DEBUG_KEYSTORE_BASE64" ] && [ ! -f debug.keystore ] && [ ! -f debug.keystore.base64 ]; then
+            MISSING+=("DEBUG_KEYSTORE_BASE64")
+          fi
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions secret(s): ${MISSING[*]}"
+            {
+              echo "### Action Required: Add Missing GitHub Secrets"
+              echo ""
+              echo "Go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add:"
+              echo ""
+              for s in "${MISSING[@]}"; do
+                if [ "$s" = "DEBUG_KEYSTORE_BASE64" ]; then
+                  echo "- **\`DEBUG_KEYSTORE_BASE64\`**: exact contents of \`debug.keystore.base64\` from your project (keeps updates compatible without package conflicts AND matches Google Sign-In SHA-1)."
+                elif [ "$s" = "GOOGLE_SERVICES_JSON_BASE64" ]; then
+                  echo "- **\`GOOGLE_SERVICES_JSON_BASE64\`**: base64 output of \`app/google-services.json\` (run \`base64 -w 0 app/google-services.json\`) so Google Sign-In & Firestore Sync work in every APK."
+                fi
+              done
+              echo ""
+              echo "After adding these secrets, re-run this workflow. All keys stay safely enclosed in GitHub Secrets and are never committed to code."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "has_firebase=true" >> "$GITHUB_OUTPUT"
+          echo "use_release=$USE_RELEASE" >> "$GITHUB_OUTPUT"
+          echo '### Cloud Sign-In: Enabled (`app/google-services.json` verified)' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build & verify APK
         id: build
@@ -241,17 +293,44 @@ jobs:
             "-Dorg.gradle.workers.max=2"
           )
 
+          verify_sha1_against_firebase() {
+            local keystore_file="$1"
+            local store_pass="$2"
+            local alias_name="$3"
+            local sha1_line
+            sha1_line="$(keytool -list -v -keystore "$keystore_file" -storepass "$store_pass" -alias "$alias_name" | grep -m1 "SHA1:" || true)"
+            local sha1_norm
+            sha1_norm="$(echo "$sha1_line" | sed -E 's/.*SHA1:\s*//' | tr -d ': \r\n' | tr '[:upper:]' '[:lower:]')"
+            echo "Signing certificate SHA-1: $sha1_line"
+            python3 - "$sha1_norm" <<'PY'
+          import json, sys
+          actual = sys.argv[1]
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          hashes = [
+              o.get("android_info", {}).get("certificate_hash", "").replace(":", "").lower()
+              for c in data.get("client", [])
+              for o in c.get("oauth_client", [])
+              if o.get("client_type") == 1
+          ]
+          if actual and actual in hashes:
+              print(f"Google Sign-In SHA-1 VERIFIED ({actual})")
+          else:
+              print(f"::warning::Signing SHA-1 ({actual}) is NOT listed in app/google-services.json oauth_client hashes: {hashes}. Google Sign-In may fail unless this SHA-1 is added in Firebase Console.")
+          PY
+          }
+
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Decoding upload keystore from GitHub Secrets..."
-            if ! tr -d '\r\n ' <<< "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks; then
+            if ! tr -d '\r\n "' <<< "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks; then
               echo "::error::KEYSTORE_BASE64 could not be decoded. Re-encode your .jks file with: base64 -w 0 my-upload-key.jks"
               exit 1
             fi
             if ! keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
-              echo "::error::Could not open alias 'upload' in KEYSTORE_BASE64 with STORE_PASSWORD. Verify your keystore password and that the alias is named 'upload'."
-              keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" 2>&1 || true
+              echo "::error::Could not open alias 'upload' in KEYSTORE_BASE64 with STORE_PASSWORD."
               exit 1
             fi
+            verify_sha1_against_firebase "my-upload-key.jks" "$STORE_PASSWORD" "upload"
             export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
             ./gradlew :app:assembleRelease "${GRADLE_CI_FLAGS[@]}"
             SRC_APK="app/build/outputs/apk/release/app-release.apk"
@@ -263,22 +342,16 @@ jobs:
             cp "$SRC_APK" "$OUT_APK"
             echo "build_type=release" >> "$GITHUB_OUTPUT"
           else
-            if [ -n "$KEYSTORE_BASE64" ] || [ -n "$STORE_PASSWORD" ] || [ -n "$KEY_PASSWORD" ]; then
-              echo "::warning::Only some release signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are set; falling back to debug-signed APK."
-            else
-              echo "Release signing secrets not configured; building debug-signed APK..."
-            fi
-
             if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
               echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 GitHub Secret..."
-              if ! tr -d '\r\n ' <<< "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore; then
-                echo "::error::DEBUG_KEYSTORE_BASE64 could not be decoded. Copy the exact contents of debug.keystore.base64 (no quotes or extra spaces)."
+              if ! tr -d '\r\n "' <<< "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore; then
+                echo "::error::DEBUG_KEYSTORE_BASE64 could not be decoded. Copy the exact contents of debug.keystore.base64."
                 exit 1
               fi
               CLEANUP_DEBUG_KEY=1
             elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
               echo "Restoring debug.keystore from debug.keystore.base64..."
-              if ! tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore; then
+              if ! tr -d '\r\n "' < debug.keystore.base64 | base64 -d > debug.keystore; then
                 echo "::error::debug.keystore.base64 could not be decoded."
                 exit 1
               fi
@@ -286,23 +359,15 @@ jobs:
             fi
 
             if [ ! -f debug.keystore ]; then
-              echo "::error::No debug keystore found (checked DEBUG_KEYSTORE_BASE64 secret, debug.keystore, and debug.keystore.base64). Refusing to generate a random key because that causes 'package conflicts with an existing package' on updates."
-              {
-                echo "### Signing Error: Missing Debug Keystore"
-                echo ""
-                echo "Add repository secret \`DEBUG_KEYSTORE_BASE64\` in **Settings -> Secrets and variables -> Actions** using the contents of \`debug.keystore.base64\` from your project (or configure \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` for release signing)."
-                echo ""
-                echo "Generating a random key was disabled so future APKs always keep the same signature and install cleanly over previous versions."
-              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::debug.keystore missing after restore step."
               exit 1
             fi
             if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
               echo "::error::Invalid debug.keystore. Alias 'androiddebugkey' could not be opened with storepass 'android'."
               exit 1
             fi
+            verify_sha1_against_firebase "debug.keystore" "android" "androiddebugkey"
             KEY_INFO="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA1:|SHA256:" || true)"
-            echo "Signing with verified project debug keystore:"
-            echo "$KEY_INFO"
             {
               echo "### Signing Certificate (Debug)"
               echo '```text'

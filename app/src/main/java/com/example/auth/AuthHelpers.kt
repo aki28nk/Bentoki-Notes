@@ -177,7 +177,16 @@ fun onGoogleSignInClicked(
             onAuthError("No Google account found on this device. Add a Google account in device Settings and try again.")
         } catch (e: GetCredentialException) {
             Log.e("Auth", "Credential Manager error (${e.type}): ${e.message}", e)
-            onAuthError("Google Sign-In error: ${e.errorMessage ?: e.localizedMessage ?: e.type}")
+            val detail = (e.errorMessage?.toString() ?: e.localizedMessage ?: e.type)
+            val friendly = when {
+                detail.contains("28444") || detail.contains("Developer console", ignoreCase = true) ||
+                    detail.contains("DEVELOPER_ERROR", ignoreCase = true) || detail.contains("reauth", ignoreCase = true) ->
+                    "Google Sign-In SHA-1 mismatch in this APK. Ensure GitHub Secrets DEBUG_KEYSTORE_BASE64 and GOOGLE_SERVICES_JSON_BASE64 match."
+                detail.contains("network", ignoreCase = true) ->
+                    "Network error during Google Sign-In. Check your internet connection and retry."
+                else -> "Google Sign-In error: $detail"
+            }
+            onAuthError(friendly)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -185,7 +194,7 @@ fun onGoogleSignInClicked(
             val msg = e.localizedMessage ?: "Sign in failed"
             onAuthError(
                 if (msg.contains("10") || msg.contains("DEVELOPER_ERROR", ignoreCase = true)) {
-                    "Google Sign-In signature mismatch in this build. Please install the official AI Studio build or update OAuth SHA-1."
+                    "Google Sign-In signature mismatch in this build. Ensure DEBUG_KEYSTORE_BASE64 and GOOGLE_SERVICES_JSON_BASE64 match."
                 } else msg
             )
         }
