@@ -1037,6 +1037,96 @@ class MoonshipViewModel(
             .onFailure { err -> onResult(Result.failure(err)) }
     }
 
+    fun importNearbyItems(
+        kind: String,
+        title: String,
+        senderName: String,
+        encodedCodes: List<Pair<String, String>>, // (type, encodedCode)
+        onResult: (Result<Int>) -> Unit
+    ) = viewModelScope.launch {
+        runCatching {
+            val repo = repository
+            var count = 0
+            if (isGuest || repo == null) {
+                val now = Timestamp.now()
+                val folderId = if (kind == "folder") "guest_folder_${UUID.randomUUID().toString().take(10)}" else null
+                val newDocs = mutableListOf<NoteDocument>()
+                if (folderId != null) {
+                    newDocs.add(
+                        NoteDocument(
+                            id = folderId,
+                            ownerId = currentUserId,
+                            memberUids = listOf(currentUserId),
+                            editorUids = listOf(currentUserId),
+                            title = title.ifBlank { "Shared Folder" },
+                            noteType = "collection",
+                            colorTheme = "#F5EED8",
+                            emojiBadge = "📁",
+                            aiSummary = "AirDropped by $senderName",
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                }
+                encodedCodes.forEach { (type, encoded) ->
+                    if (type == "collection") return@forEach
+                    val decoded = SharedNoteCodec.decode(encoded, currentUserId).getOrNull() ?: return@forEach
+                    newDocs.add(
+                        decoded.copy(
+                            id = "guest_airdrop_${UUID.randomUUID().toString().take(10)}",
+                            parentCollectionId = folderId,
+                            aiSummary = "AirDropped by $senderName",
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                    count++
+                }
+                if (newDocs.isEmpty()) throw IllegalStateException("No valid notes in this transfer.")
+                guestNotesFlow.update { newDocs + it }
+            } else {
+                var folderId: String? = null
+                if (kind == "folder") {
+                    folderId = repo.createNote(
+                        title = title.ifBlank { "Shared Folder" },
+                        noteType = "collection",
+                        colorTheme = "#F5EED8",
+                        categoryId = null,
+                        parentCollectionId = null,
+                        emojiBadge = "📁"
+                    ).getOrNull()
+                }
+                encodedCodes.forEach { (type, encoded) ->
+                    if (type == "collection") return@forEach
+                    val decoded = SharedNoteCodec.decode(encoded, currentUserId).getOrNull() ?: return@forEach
+                    repo.createNote(
+                        title = decoded.title,
+                        noteType = decoded.noteType,
+                        colorTheme = decoded.colorTheme,
+                        categoryId = null,
+                        parentCollectionId = folderId,
+                        emojiBadge = decoded.emojiBadge,
+                        blocks = decoded.blocks,
+                        checklistItems = decoded.checklistItems,
+                        aiSummary = "AirDropped by $senderName"
+                    )
+                    count++
+                }
+                if (count == 0 && folderId == null) {
+                    throw IllegalStateException("No valid notes in this transfer.")
+                }
+            }
+            val msg = if (kind == "folder") "AirDropped folder '$title' ($count notes) from $senderName!"
+            else "Received '$title' from $senderName!"
+            _bannerMessage.value = msg
+            count
+        }.onSuccess { c ->
+            onResult(Result.success(c))
+        }.onFailure { err ->
+            onResult(Result.failure(err))
+        }
+    }
+
     fun generateShareLink(note: NoteDocument, role: String, onToken: (String) -> Unit) = viewModelScope.launch {
         if (isGuest || repository == null) {
             _bannerMessage.value = "Sign in with Google to create invite links."

@@ -98,6 +98,50 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `QrCodeHelper generates and decodes QR codes and parses payloads`() {
+    val payload = com.example.util.QrCodeHelper.buildSuperShareQrPayload("A7#kP2!z")
+    val bmp = com.example.util.QrCodeHelper.generateQrBitmap(payload, sizePx = 320)
+    assertNotNull("QR bitmap should be generated", bmp)
+    val decoded = com.example.util.QrCodeHelper.decodeQrFromBitmap(bmp!!)
+    assertTrue("Expected decoded QR to match payload, got: $decoded", decoded == payload)
+
+    val parsedCloud = com.example.util.QrCodeHelper.parseQrPayload(payload)
+    assertTrue(parsedCloud is com.example.util.ParsedQrPayload.SuperShareCode && parsedCloud.code == "A7#kP2!z")
+
+    val parsedOffline = com.example.util.QrCodeHelper.parseQrPayload("BENTOKI:eyJ2IjoxfQ")
+    assertTrue(parsedOffline is com.example.util.ParsedQrPayload.OfflineNote)
+
+    val parsedRaw = com.example.util.QrCodeHelper.parseQrPayload("XYZ123")
+    assertTrue(parsedRaw is com.example.util.ParsedQrPayload.SuperShareCode && parsedRaw.code == "XYZ123")
+  }
+
+  @Test
+  fun `NearbyProtocol encodes decodes service names and framed offer packets`() {
+    val serviceName = com.example.util.NearbyProtocol.encodeServiceName("AB12CD", "Pixel 9 Pro")
+    assertTrue(serviceName.startsWith("BTK-AB12CD-"))
+    assertTrue(com.example.util.NearbyProtocol.extractPeerId(serviceName) == "AB12CD")
+    assertTrue(com.example.util.NearbyProtocol.decodePeerDisplayName(serviceName).contains("Pixel"))
+
+    val json = com.example.util.NearbyProtocol.encodeOfferJson(
+      offerId = "offer-1",
+      senderName = "Alice",
+      senderDevice = "Pixel 9",
+      kind = "note",
+      title = "Trip Plan",
+      items = listOf(com.example.util.NearbyTransferItem("Trip Plan", "text", "BENTOKI:eyJ2IjoxfQ"))
+    )
+    val baos = java.io.ByteArrayOutputStream()
+    com.example.util.NearbyProtocol.writePacket(java.io.DataOutputStream(baos), json)
+    val readBack = com.example.util.NearbyProtocol.readPacket(
+      java.io.DataInputStream(java.io.ByteArrayInputStream(baos.toByteArray()))
+    )
+    val offer = com.example.util.NearbyProtocol.parseOfferJson(readBack, kotlinx.coroutines.CompletableDeferred())
+    assertTrue(offer.senderName == "Alice")
+    assertTrue(offer.title == "Trip Plan")
+    assertTrue(offer.items.size == 1)
+  }
+
+  @Test
   fun `MainActivity creates without crashing`() {
     val controller = Robolectric.buildActivity(MainActivity::class.java).create()
     val activity = controller.get()

@@ -989,9 +989,13 @@ private fun AuthenticatedMoonshipApp(
 
     if (showSuperShareSheet) {
         val activeNonTrashed = allNotes.filter { !it.isTrashed() }
+        val localSenderName = profile?.displayName?.ifBlank { null }
+            ?: if (isGuest) "Guest $guestNumericId" else (android.os.Build.MODEL ?: "Bentoki User")
         SuperShareSheet(
             notes = activeNonTrashed.filter { it.noteType != "collection" },
             folders = activeNonTrashed.filter { it.noteType == "collection" },
+            allNotesIncludingChildren = activeNonTrashed,
+            senderDisplayName = localSenderName,
             isSignedIn = !isGuest,
             onSendSuperShare = { code, kind, title, noteIds, onResult ->
                 viewModel.sendSuperShare(
@@ -1005,6 +1009,12 @@ private fun AuthenticatedMoonshipApp(
             },
             onReceiveSuperShare = { code, onResult ->
                 viewModel.receiveSuperShare(code = code, onResult = onResult)
+            },
+            onImportOfflineNote = { rawPayload, onResult ->
+                viewModel.importGuestShareCode(rawPayload, onResult)
+            },
+            onImportNearbyItems = { kind, title, senderName, items, onResult ->
+                viewModel.importNearbyItems(kind, title, senderName, items, onResult)
             },
             onDismiss = { showSuperShareSheet = false }
         )

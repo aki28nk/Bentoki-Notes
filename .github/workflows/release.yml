@@ -215,10 +215,18 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           ARTIFACT_LABEL: ${{ steps.meta.outputs.label }}
         run: |
           set -euo pipefail
-          trap 'rm -f my-upload-key.jks' EXIT
+          CLEANUP_DEBUG_KEY=0
+          cleanup() {
+            rm -f my-upload-key.jks
+            if [ "$CLEANUP_DEBUG_KEY" -eq 1 ]; then
+              rm -f debug.keystore
+            fi
+          }
+          trap cleanup EXIT
           mkdir -p release-assets
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           BUILD_TOOLS_DIR="$(ls -1d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -260,22 +268,47 @@ jobs:
             else
               echo "Release signing secrets not configured; building debug-signed APK..."
             fi
-            if [ ! -f debug.keystore ]; then
-              if [ -f debug.keystore.base64 ]; then
-                echo "Restoring debug.keystore from debug.keystore.base64..."
-                tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+
+            if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+              echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 GitHub Secret..."
+              if ! tr -d '\r\n ' <<< "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore; then
+                echo "::error::DEBUG_KEYSTORE_BASE64 could not be decoded. Copy the exact contents of debug.keystore.base64 (no quotes or extra spaces)."
+                exit 1
               fi
+              CLEANUP_DEBUG_KEY=1
+            elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+              echo "Restoring debug.keystore from debug.keystore.base64..."
+              if ! tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore; then
+                echo "::error::debug.keystore.base64 could not be decoded."
+                exit 1
+              fi
+              CLEANUP_DEBUG_KEY=1
             fi
+
             if [ ! -f debug.keystore ]; then
-              echo "::error::debug.keystore not found. The project keystore must be committed to preserve signature compatibility."
+              echo "::error::No debug keystore found (checked DEBUG_KEYSTORE_BASE64 secret, debug.keystore, and debug.keystore.base64). Refusing to generate a random key because that causes 'package conflicts with an existing package' on updates."
+              {
+                echo "### Signing Error: Missing Debug Keystore"
+                echo ""
+                echo "Add repository secret \`DEBUG_KEYSTORE_BASE64\` in **Settings -> Secrets and variables -> Actions** using the contents of \`debug.keystore.base64\` from your project (or configure \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` for release signing)."
+                echo ""
+                echo "Generating a random key was disabled so future APKs always keep the same signature and install cleanly over previous versions."
+              } >> "$GITHUB_STEP_SUMMARY"
               exit 1
             fi
             if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
               echo "::error::Invalid debug.keystore. Alias 'androiddebugkey' could not be opened with storepass 'android'."
               exit 1
             fi
+            KEY_INFO="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA1:|SHA256:" || true)"
             echo "Signing with verified project debug keystore:"
-            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA1:|SHA256:" || true
+            echo "$KEY_INFO"
+            {
+              echo "### Signing Certificate (Debug)"
+              echo '```text'
+              echo "$KEY_INFO"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             ./gradlew :app:assembleDebug "${GRADLE_CI_FLAGS[@]}"
             SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
             if [ ! -f "$SRC_APK" ]; then

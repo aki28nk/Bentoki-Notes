@@ -33,3 +33,9 @@
 -dontwarn org.slf4j.**
 -dontwarn java.lang.invoke.StringConcatFactory
 
+# Keep ZXing QR codec & Nearby share models
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+-keep class com.example.util.NearbyPeer { *; }
+-keep class com.example.util.IncomingNearbyOffer { *; }
+-keep class com.example.util.NearbyTransferState { *; }
