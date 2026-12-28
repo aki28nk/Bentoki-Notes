@@ -35,6 +35,7 @@ class HapticFeedbackManager(
     fun tap() = vibrate(16L, 95)
     fun toggle() = vibrate(22L, 120)
     fun success() = vibratePattern(longArrayOf(0L, 18L, 45L, 28L), intArrayOf(0, 110, 0, 175))
+    fun error() = vibratePattern(longArrayOf(0L, 35L, 40L, 35L), intArrayOf(0, 160, 0, 160))
     fun snapDelete() = vibratePattern(longArrayOf(0L, 30L, 35L, 18L, 25L, 12L), intArrayOf(0, 210, 0, 130, 0, 70))
 
     private fun vibrate(ms: Long, amplitude: Int) {

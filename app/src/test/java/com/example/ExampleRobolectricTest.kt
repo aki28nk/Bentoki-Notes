@@ -70,11 +70,22 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `AppUpdateChecker handles v1_9 and v2_0 versions correctly`() {
-    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("2.0", "1.9"))
+  fun `AppUpdateChecker handles v1_9_1 and v2_0 versions correctly`() {
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("2.0", "1.9.1"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.1", "1.9"))
+    assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9.1", "1.8"))
     assertTrue(com.example.util.AppUpdateChecker.isVersionNewer("1.9", "1.8"))
-    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.9"))
-    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.9", "1.9"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.8", "1.9.1"))
+    assertFalse(com.example.util.AppUpdateChecker.isVersionNewer("1.9.1", "1.9.1"))
+  }
+
+  @Test
+  fun `ApkInstallerHelper file path and unknown install check resolve properly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val file = com.example.util.ApkInstallerHelper.getDownloadedApkFile(context, "1.9.1")
+    assertTrue(file.name == "BentokiNotes-v1.9.1.apk")
+    assertTrue(file.parentFile?.name == "updates")
+    assertNotNull(com.example.util.ApkInstallerHelper.getUpdatesDirectory(context))
   }
 
   @Test

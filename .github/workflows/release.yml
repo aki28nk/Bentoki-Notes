@@ -260,31 +260,22 @@ jobs:
             else
               echo "Release signing secrets not configured; building debug-signed APK..."
             fi
-            NEED_NEW_DEBUG_KEY=0
             if [ ! -f debug.keystore ]; then
               if [ -f debug.keystore.base64 ]; then
                 echo "Restoring debug.keystore from debug.keystore.base64..."
-                if ! (tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore && \
-                      keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1); then
-                  echo "::warning::debug.keystore.base64 invalid; generating a fresh debug keystore for this build."
-                  rm -f debug.keystore
-                  NEED_NEW_DEBUG_KEY=1
-                fi
-              else
-                NEED_NEW_DEBUG_KEY=1
+                tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
               fi
             fi
-            if [ "$NEED_NEW_DEBUG_KEY" -eq 1 ]; then
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+            if [ ! -f debug.keystore ]; then
+              echo "::error::debug.keystore not found. The project keystore must be committed to preserve signature compatibility."
+              exit 1
             fi
+            if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+              echo "::error::Invalid debug.keystore. Alias 'androiddebugkey' could not be opened with storepass 'android'."
+              exit 1
+            fi
+            echo "Signing with verified project debug keystore:"
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Owner:|SHA1:|SHA256:" || true
             ./gradlew :app:assembleDebug "${GRADLE_CI_FLAGS[@]}"
             SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
             if [ ! -f "$SRC_APK" ]; then
