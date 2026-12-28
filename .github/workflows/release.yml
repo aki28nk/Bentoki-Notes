@@ -228,12 +228,14 @@ jobs:
           PY
           fi
 
-          # 2. Check signing keystore availability (release OR debug)
+          # 2. Check signing keystore availability (release upload key preferred; debug key supported)
           USE_RELEASE=0
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ]; then
             USE_RELEASE=1
+          elif [ -n "$KEYSTORE_BASE64" ] && [ -z "$STORE_PASSWORD" ]; then
+            MISSING+=("STORE_PASSWORD")
           elif [ -z "$DEBUG_KEYSTORE_BASE64" ] && [ ! -f debug.keystore ] && [ ! -f debug.keystore.base64 ]; then
-            MISSING+=("DEBUG_KEYSTORE_BASE64")
+            MISSING+=("KEYSTORE_BASE64" "STORE_PASSWORD")
           fi
 
           if [ "${#MISSING[@]}" -gt 0 ]; then
@@ -244,21 +246,27 @@ jobs:
               echo "Go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add:"
               echo ""
               for s in "${MISSING[@]}"; do
-                if [ "$s" = "DEBUG_KEYSTORE_BASE64" ]; then
-                  echo "- **\`DEBUG_KEYSTORE_BASE64\`**: exact contents of \`debug.keystore.base64\` from your project (keeps updates compatible without package conflicts AND matches Google Sign-In SHA-1)."
+                if [ "$s" = "KEYSTORE_BASE64" ]; then
+                  echo "- **\`KEYSTORE_BASE64\`**: base64 string of your permanent upload keystore (\`base64 -w 0 my-upload-key.jks\`)."
+                elif [ "$s" = "STORE_PASSWORD" ]; then
+                  echo "- **\`STORE_PASSWORD\`**: the password you chose when creating \`my-upload-key.jks\` (and optionally \`KEY_PASSWORD\` if different)."
                 elif [ "$s" = "GOOGLE_SERVICES_JSON_BASE64" ]; then
-                  echo "- **\`GOOGLE_SERVICES_JSON_BASE64\`**: base64 output of \`app/google-services.json\` (run \`base64 -w 0 app/google-services.json\`) so Google Sign-In & Firestore Sync work in every APK."
+                  echo "- **\`GOOGLE_SERVICES_JSON_BASE64\`**: raw JSON or base64 of \`app/google-services.json\` so Google Sign-In & Firestore work."
                 fi
               done
               echo ""
-              echo "After adding these secrets, re-run this workflow. All keys stay safely enclosed in GitHub Secrets and are never committed to code."
+              echo "Because this repository is **public**, keep keystores out of git. Once added, re-run this workflow. (Alternatively, if you already saved \`debug.keystore.base64\`, add it as \`DEBUG_KEYSTORE_BASE64\`.)"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
           echo "has_firebase=true" >> "$GITHUB_OUTPUT"
           echo "use_release=$USE_RELEASE" >> "$GITHUB_OUTPUT"
-          echo '### Cloud Sign-In: Enabled (`app/google-services.json` verified)' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$USE_RELEASE" -eq 1 ]; then
+            echo '### Cloud Sign-In & Release Signing: Ready' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '### Cloud Sign-In: Enabled (`app/google-services.json` verified)' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Build & verify APK
         id: build
@@ -320,7 +328,8 @@ jobs:
           PY
           }
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ]; then
+            export KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
             echo "Decoding upload keystore from GitHub Secrets..."
             if ! tr -d '\r\n "' <<< "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks; then
               echo "::error::KEYSTORE_BASE64 could not be decoded. Re-encode your .jks file with: base64 -w 0 my-upload-key.jks"
