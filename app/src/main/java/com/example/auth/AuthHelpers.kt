@@ -181,7 +181,7 @@ fun onGoogleSignInClicked(
             val friendly = when {
                 detail.contains("28444") || detail.contains("Developer console", ignoreCase = true) ||
                     detail.contains("DEVELOPER_ERROR", ignoreCase = true) || detail.contains("reauth", ignoreCase = true) ->
-                    "Google Sign-In SHA-1 mismatch in this APK. Ensure GitHub Secrets DEBUG_KEYSTORE_BASE64 and GOOGLE_SERVICES_JSON_BASE64 match."
+                    "Google Sign-In SHA-1 mismatch in this APK. Add this build's signing SHA-1 in Firebase Console and make sure GOOGLE_SERVICES_JSON_BASE64 matches."
                 detail.contains("network", ignoreCase = true) ->
                     "Network error during Google Sign-In. Check your internet connection and retry."
                 else -> "Google Sign-In error: $detail"
@@ -192,9 +192,11 @@ fun onGoogleSignInClicked(
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             val msg = e.localizedMessage ?: "Sign in failed"
+            val isDevError = Regex("""\b10\b""").containsMatchIn(msg) ||
+                msg.contains("DEVELOPER_ERROR", ignoreCase = true)
             onAuthError(
-                if (msg.contains("10") || msg.contains("DEVELOPER_ERROR", ignoreCase = true)) {
-                    "Google Sign-In signature mismatch in this build. Ensure DEBUG_KEYSTORE_BASE64 and GOOGLE_SERVICES_JSON_BASE64 match."
+                if (isDevError) {
+                    "Google Sign-In signature mismatch in this build. Add this build's signing SHA-1 in Firebase Console and make sure GOOGLE_SERVICES_JSON_BASE64 matches."
                 } else msg
             )
         }
